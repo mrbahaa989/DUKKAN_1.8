@@ -10,6 +10,7 @@ import 'auth/auth_service.dart';
 import 'data/local_db.dart';
 import 'sync/sync_service.dart';
 import 'scale/scale_reader.dart';
+import 'ui/app_ui.dart';
 import 'domain/document_totals.dart';
 
 const _brand = Color(0xff176b55);
@@ -24,7 +25,7 @@ class DukkanApp extends StatelessWidget {
     title: 'دكان ERP', debugShowCheckedModeBanner: false, locale: const Locale('ar'),
     supportedLocales: const [Locale('ar'), Locale('en')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
-    theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: _brand), useMaterial3: true, fontFamily: 'Arial', inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder())),
+    theme: DukkanUi.theme(),
     home: const AuthGate(),
   );
 }
@@ -55,16 +56,38 @@ class _LoginScreenState extends State<LoginScreen>{
   @override void dispose(){_base.dispose();_tenant.dispose();_username.dispose();_password.dispose();super.dispose();}
   String? _required(String? v)=>v==null||v.trim().isEmpty?'هذا الحقل مطلوب.':null;
   Future<void> _login() async {if(!_form.currentState!.validate())return;setState(()=>_loading=true);try{final user=await widget.auth.login(baseUrl:_base.text,tenantId:_tenant.text,username:_username.text,password:_password.text);widget.onSignedIn(user['displayName']?.toString()??_username.text.trim());}on DioException catch(e){final data=e.response?.data;setState(()=>_error=data is Map?data['message']?.toString()??'تعذر الاتصال بالخادم.':'تعذر الاتصال بالخادم. تحقق من العنوان والإنترنت.');}catch(e){setState(()=>_error=e.toString().replaceFirst('Bad state: ',''));}finally{if(mounted)setState(()=>_loading=false);}}
-  @override Widget build(BuildContext context)=>Scaffold(body:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(20),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:460),child:Card(child:Padding(padding:const EdgeInsets.all(24),child:Form(key:_form,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-    const Icon(Icons.storefront,size:58,color:_brand),const SizedBox(height:12),const Text('دكان ERP',style:TextStyle(fontSize:28,fontWeight:FontWeight.bold),textAlign:TextAlign.center),const Text('نظام إدارة المحل والمخازن والحسابات',textAlign:TextAlign.center),const SizedBox(height:26),
-    TextFormField(controller:_base,decoration:const InputDecoration(labelText:'عنوان الخادم',prefixIcon:Icon(Icons.link)),validator:_required,keyboardType:TextInputType.url),const SizedBox(height:12),
-    TextFormField(controller:_tenant,decoration:const InputDecoration(labelText:'معرّف الشركة',prefixIcon:Icon(Icons.business)),validator:_required),const SizedBox(height:12),
-    TextFormField(controller:_username,decoration:const InputDecoration(labelText:'اسم المستخدم',prefixIcon:Icon(Icons.person)),validator:_required),const SizedBox(height:12),
-    TextFormField(controller:_password,obscureText:_hide,decoration:InputDecoration(labelText:'كلمة المرور',prefixIcon:const Icon(Icons.lock),suffixIcon:IconButton(onPressed:()=>setState(()=>_hide=!_hide),icon:Icon(_hide?Icons.visibility:Icons.visibility_off))),validator:_required,onFieldSubmitted:(_)=>_login()),
-    if(_error!=null)...[const SizedBox(height:12),Text(_error!,style:const TextStyle(color:Colors.red),textAlign:TextAlign.center)],const SizedBox(height:20),
-    FilledButton(onPressed:_loading?null:_login,child:_loading?const SizedBox(height:20,width:20,child:CircularProgressIndicator(strokeWidth:2)):const Text('تسجيل الدخول')),
-    const SizedBox(height:12),const Text('بعد الدخول سجّل هذا الجهاز في الفرع. يمكن حفظ فواتير البيع والمشتريات محليًا ثم مزامنتها عند عودة الإنترنت.',style:TextStyle(color:Colors.grey,fontSize:12),textAlign:TextAlign.center),
-  ]))))))));
+  @override Widget build(BuildContext context)=>Scaffold(
+    body:DecoratedBox(
+      decoration:const BoxDecoration(
+        gradient:LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,colors:[Color(0xffedf7f4),Color(0xfff7faf9)]),
+      ),
+      child:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(20),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:460),child:Card(
+        child:Padding(padding:const EdgeInsets.fromLTRB(24,28,24,24),child:Form(key:_form,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          Container(width:72,height:72,decoration:const BoxDecoration(color:Color(0xffdff3f0),shape:BoxShape.circle),child:const Icon(Icons.storefront,size:38,color:_brand)),
+          const SizedBox(height:14),
+          const Text('دكان ERP',style:TextStyle(fontSize:30,fontWeight:FontWeight.w900),textAlign:TextAlign.center),
+          const SizedBox(height:4),
+          const Text('نظام إدارة المحل والمخازن والمبيعات',textAlign:TextAlign.center),
+          const SizedBox(height:24),
+          TextFormField(controller:_base,decoration:const InputDecoration(labelText:'عنوان الخادم',hintText:'https://erp.example.com',prefixIcon:Icon(Icons.link)),validator:_required,keyboardType:TextInputType.url,textInputAction:TextInputAction.next),
+          const SizedBox(height:12),
+          TextFormField(controller:_tenant,decoration:const InputDecoration(labelText:'معرّف الشركة',prefixIcon:Icon(Icons.business)),validator:_required,textInputAction:TextInputAction.next),
+          const SizedBox(height:12),
+          TextFormField(controller:_username,decoration:const InputDecoration(labelText:'اسم المستخدم',prefixIcon:Icon(Icons.person)),validator:_required,textInputAction:TextInputAction.next),
+          const SizedBox(height:12),
+          TextFormField(controller:_password,obscureText:_hide,decoration:InputDecoration(labelText:'كلمة المرور',prefixIcon:const Icon(Icons.lock),suffixIcon:IconButton(onPressed:()=>setState(()=>_hide=!_hide),tooltip:_hide?'إظهار كلمة المرور':'إخفاء كلمة المرور',icon:Icon(_hide?Icons.visibility:Icons.visibility_off))),validator:_required,onFieldSubmitted:(_)=>_login()),
+          if(_error!=null)...[
+            const SizedBox(height:12),
+            DukkanStatusBanner(message:_error!,icon:Icons.error_outline,kind:DukkanStatusKind.error),
+          ],
+          const SizedBox(height:20),
+          SizedBox(height:52,child:FilledButton(onPressed:_loading?null:_login,child:_loading?const SizedBox(height:22,width:22,child:CircularProgressIndicator(strokeWidth:2,color:Colors.white)):const Text('تسجيل الدخول'))),
+          const SizedBox(height:12),
+          const Text('بعد الدخول سجّل هذا الجهاز في الفرع. يمكن حفظ المبيعات والمشتريات على الجهاز ثم مزامنتها عند عودة الإنترنت.',style:TextStyle(color:Colors.grey,fontSize:12),textAlign:TextAlign.center),
+        ]))),
+      ))),
+    ),
+  );
 }
 
 class HomeScreen extends StatefulWidget {
@@ -160,7 +183,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver{
       ManagementScreen(auth:widget.auth,db:widget.db,onSetupDevice:_setupDevice,onSync:_sync),
     ];
     return Scaffold(appBar:AppBar(title:const Text('دكان ERP'),actions:[if(_syncing)const Padding(padding:EdgeInsets.all(14),child:SizedBox(width:20,height:20,child:CircularProgressIndicator(strokeWidth:2)))else IconButton(onPressed:_sync,icon:const Icon(Icons.sync),tooltip:'مزامنة البيانات'),PopupMenuButton<String>(onSelected:(v){if(v=='logout')widget.onSignOut();if(v=='device')_setupDevice();},itemBuilder:(_)=>const [PopupMenuItem(value:'device',child:Text('إعداد الجهاز والفرع')),PopupMenuItem(value:'logout',child:Text('تسجيل الخروج'))])]),
-      body:Column(children:[if(_syncMessage!=null)Material(color:Colors.teal.withOpacity(.08),child:ListTile(dense:true,leading:const Icon(Icons.sync),title:Text(_syncMessage!,maxLines:2,overflow:TextOverflow.ellipsis),trailing:IconButton(onPressed:()=>setState(()=>_syncMessage=null),icon:const Icon(Icons.close)))),Expanded(child:pages[_index])]),
+      body:Column(children:[
+        if(_syncMessage!=null)DukkanStatusBanner(message:_syncMessage!,icon:Icons.sync,onClose:()=>setState(()=>_syncMessage=null),kind:_syncMessage!.contains('فشل')||_syncMessage!.contains('تعذر')||_syncMessage!.contains('مراجعة')?DukkanStatusKind.warning:DukkanStatusKind.info),
+        Expanded(child:pages[_index]),
+      ]),
       bottomNavigationBar:NavigationBar(selectedIndex:_index,onDestinationSelected:(v)=>setState(()=>_index=v),destinations:const [NavigationDestination(icon:Icon(Icons.point_of_sale),label:'البيع'),NavigationDestination(icon:Icon(Icons.inventory_2),label:'المخزون'),NavigationDestination(icon:Icon(Icons.swap_horiz),label:'العمليات'),NavigationDestination(icon:Icon(Icons.analytics),label:'التقارير'),NavigationDestination(icon:Icon(Icons.settings),label:'الإدارة')]),
     );
   }
@@ -287,10 +313,11 @@ class _PosScreenState extends State<PosScreen>{
                         ),
                         Expanded(
                           child: filtered.isEmpty
-                              ? const Center(
-                                  child: Text(
-                                    'لا توجد أصناف على الجهاز. اضغط مزامنة لتنزيل الأصناف.',
-                                  ),
+                              ? DukkanEmptyState(
+                                  icon: products.isEmpty ? Icons.cloud_download_outlined : Icons.search_off,
+                                  title: products.isEmpty ? 'لا توجد أصناف محلية' : 'لا توجد نتائج مطابقة',
+                                  message: products.isEmpty ? 'اضغط مزامنة الآن لتنزيل أصناف الفرع إلى هذا الجهاز.' : 'جرّب اسمًا أو كودًا أو باركودًا آخر.',
+                                  action: products.isEmpty ? FilledButton.icon(onPressed: () => widget.onSync(), icon: const Icon(Icons.sync), label: const Text('مزامنة الأصناف')) : null,
                                 )
                               : GridView.builder(
                                   padding: const EdgeInsets.all(8),
@@ -387,7 +414,13 @@ class _PosScreenState extends State<PosScreen>{
                           ),
                         ),
                         Expanded(
-                          child: ListView(
+                          child: _cart.isEmpty
+                              ? const DukkanEmptyState(
+                                  icon: Icons.shopping_basket_outlined,
+                                  title: 'الفاتورة فارغة',
+                                  message: 'اختر صنفًا من القائمة أو ابحث بالكود أو الباركود.',
+                                )
+                              : ListView(
                             children: _cart.entries.map((entry) {
                               final product = products.firstWhere(
                                 (item) => item.id == entry.key,
