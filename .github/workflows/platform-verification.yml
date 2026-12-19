@@ -69,7 +69,12 @@ jobs:
           cache: true
       - name: Generate Android platform files when absent
         run: |
-          if [ ! -d android ]; then flutter create --platforms=android --org com.dukkan --project-name dukkan_mobile .; fi
+          if [ ! -d android ]; then
+            had_widget_test=false
+            if [ -f test/widget_test.dart ]; then had_widget_test=true; fi
+            flutter create --platforms=android --org com.dukkan --project-name dukkan_mobile .
+            if [ "$had_widget_test" = false ]; then rm -f test/widget_test.dart; fi
+          fi
       - name: Resolve Flutter packages
         run: flutter pub get
       - name: Generate Drift database code

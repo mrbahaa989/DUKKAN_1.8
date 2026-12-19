@@ -97,7 +97,7 @@ class SyncService {
           final eventCursor = (event['cursor'] as num).toInt();
           final eventId = event['event_id'] as String;
           final payload = event['payload'] as Map<String, dynamic>;
-          await db.into(db.inboxEvents).insertOnConflictUpdate(InboxEventsCompanion.insert(cursor: eventCursor, eventId: eventId, eventType: event['event_type'] as String, entityId: event['entity_id'] as String, payloadJson: jsonEncode(payload), occurredAt: DateTime.parse(event['occurred_at'] as String)));
+          await db.into(db.inboxEvents).insertOnConflictUpdate(InboxEventsCompanion.insert(cursor: Value(eventCursor), eventId: eventId, eventType: event['event_type'] as String, entityId: event['entity_id'] as String, payloadJson: jsonEncode(payload), occurredAt: DateTime.parse(event['occurred_at'] as String)));
           if (event['event_type'] == 'purchase.created') {
             final items = (payload['items'] as List).cast<Map<String, dynamic>>();
             for (final line in items) {

@@ -1,5 +1,5 @@
 import 'package:dio/dio.dart';
-import 'package:drift/drift.dart' show Value, OrderingTerm;
+import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:uuid/uuid.dart';
@@ -118,8 +118,8 @@ class _PosScreenState extends State<PosScreen>{
     late final DocumentTotals totals;
     try { totals=DocumentTotals.calculate(subtotal:subtotal,discount:discount,taxRate:rate); }
     catch(e) { _message(e.toString().replaceFirst('Invalid argument(s): ','')); return; }
-    final tax=totals.tax;final total=totals.total;
-    final paid=_payment=='credit'?0:(double.tryParse(_paid.text.isEmpty?total.toString():_paid.text)??-1);
+    final total=totals.total;
+    final paid=_payment=='credit'?0.0:(double.tryParse(_paid.text.isEmpty?total.toString():_paid.text)??-1.0);
     final saved=await widget.auth.savedCredentials();if(saved['deviceId']==null){_message('سجل هذا الجهاز من زر الإعدادات قبل البيع.');return;}
     if(discount>subtotal||paid<0||paid>total){_message('راجع الخصم والمدفوع؛ لا يمكن أن يزيد أي منهما عن المسموح.');return;}
     setState(()=>_saving=true);
@@ -130,12 +130,293 @@ class _PosScreenState extends State<PosScreen>{
     }catch(e){_message(e.toString().replaceFirst('Bad state: ',''));}finally{if(mounted)setState(()=>_saving=false);}
   }
   void _message(String s)=>ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s)));
-  @override Widget build(BuildContext context)=>StreamBuilder<List<LocalProduct>>(stream:(widget.db.select(widget.db.localProducts)..orderBy([(t)=>OrderingTerm.asc(t.name)])).watch(),builder:(context,snapshot){
-    final products=snapshot.data??[];final q=_search.text.trim().toLowerCase();final filtered=products.where((p)=>q.isEmpty||p.name.toLowerCase().contains(q)||p.sku.toLowerCase().contains(q)||(p.barcode??'').contains(q)).toList();final subtotal=_subtotal(products);final discount=double.tryParse(_discount.text)??0;
-    final previewSubtotal=subtotal.isFinite&&subtotal>0?subtotal:0.0;final previewDiscount=discount.isFinite?discount.clamp(0.0,previewSubtotal).toDouble():0.0;final totals=DocumentTotals.calculate(subtotal:previewSubtotal,discount:previewDiscount,taxRate:_taxRate);
-    return LayoutBuilder(builder:(context,constraints){final wide=constraints.maxWidth>850;return Row(children:[Expanded(flex:wide?3:1,child:Column(children:[Padding(padding:const EdgeInsets.all(12),child:TextField(controller:_search,onChanged:(_)=>setState((){}),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'ابحث بالاسم أو الكود أو الباركود'))),Expanded(child:filtered.isEmpty?const Center(child:Text('لا توجد أصناف على الجهاز. اضغط مزامنة لتنزيل الأصناف.')):GridView.builder(padding:const EdgeInsets.all(8),gridDelegate:SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount:wide?3:2,childAspectRatio:1.55,crossAxisSpacing:8,mainAxisSpacing:8),itemCount:filtered.length,itemBuilder:(context,i){final p=filtered[i];return Card(child:InkWell(onTap:()=>setState(()=>_cart[p.id]=(_cart[p.id]??0)+1),child:Padding(padding:const EdgeInsets.all(10),child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Text(p.name,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontWeight:FontWeight.bold)),Text('${p.price.toStringAsFixed(2)} ج',style:const TextStyle(color:_brand,fontWeight:FontWeight.bold)),Text('المتاح: ${p.stock.toStringAsFixed(3)} ${p.unit}',style:TextStyle(fontSize:12,color:p.stock<5?Colors.deepOrange:Colors.grey)),if(!p.stockInitialized)const Text('الرصيد غير مهيأ',style:TextStyle(color:Colors.red,fontSize:11))]))));}))])),
-    if(wide)const VerticalDivider(width:1),SizedBox(width:wide?350:constraints.maxWidth*.48,child:Column(children:[const Padding(padding:EdgeInsets.all(12),child:Text('الفاتورة الحالية',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold))),Expanded(child:ListView(children:_cart.entries.map((e){final p=products.firstWhere((x)=>x.id==e.key);return ListTile(title:Text(p.name),subtitle:Text('${e.value} × ${p.price.toStringAsFixed(2)}'),trailing:Wrap(children:[IconButton(onPressed:()=>setState(()=>_cart[e.key]=e.value+1),icon:const Icon(Icons.add_circle_outline)),IconButton(onPressed:()=>setState(()=>e.value<=1?_cart.remove(e.key):_cart[e.key]=e.value-1),icon:const Icon(Icons.remove_circle_outline))]));}).toList())),Padding(padding:const EdgeInsets.fromLTRB(12,4,12,12),child:Column(children:[TextField(controller:_customer,decoration:const InputDecoration(labelText:'معرّف العميل UUID (مطلوب عند وجود متبقي)',isDense:true)),const SizedBox(height:8),Row(children:[Expanded(child:TextField(controller:_discount,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الخصم',isDense:true),onChanged:(_)=>setState((){}))),const SizedBox(width:8),Expanded(child:TextField(controller:_paid,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'المدفوع',isDense:true)))]),const SizedBox(height:8),DropdownButtonFormField<String>(value:_payment,decoration:const InputDecoration(labelText:'طريقة الدفع',isDense:true),items:const [DropdownMenuItem(value:'cash',child:Text('نقدي')),DropdownMenuItem(value:'card',child:Text('بطاقة')),DropdownMenuItem(value:'bank',child:Text('بنك')),DropdownMenuItem(value:'credit',child:Text('آجل'))],onChanged:(v)=>setState(()=>_payment=v??'cash')),const SizedBox(height:8),Text('الصافي قبل الضريبة: ${(subtotal-discount).toStringAsFixed(2)} ج',style:const TextStyle(fontWeight:FontWeight.w600)),Text('الضريبة ${_taxRate.toStringAsFixed(2)}%: ${totals.tax.toStringAsFixed(2)} ج'),Text('إجمالي الفاتورة: ${totals.total.toStringAsFixed(2)} ج'),const SizedBox(height:8),SizedBox(width:double.infinity,child:FilledButton.icon(onPressed:_saving?null:()=>_checkout(products),icon:const Icon(Icons.check),label:Text(_saving?'جار الحفظ…':'حفظ الفاتورة دون إنترنت')))]))])]);});
-  });
+  @override
+  Widget build(BuildContext context) =>
+      StreamBuilder<List<LocalProduct>>(
+        stream: (widget.db.select(widget.db.localProducts)
+              ..orderBy([(t) => OrderingTerm.asc(t.name)]))
+            .watch(),
+        builder: (context, snapshot) {
+          final products = snapshot.data ?? [];
+          final query = _search.text.trim().toLowerCase();
+          final filtered = products
+              .where((product) =>
+                  query.isEmpty ||
+                  product.name.toLowerCase().contains(query) ||
+                  product.sku.toLowerCase().contains(query) ||
+                  (product.barcode ?? '').contains(query))
+              .toList();
+          final subtotal = _subtotal(products);
+          final discount = double.tryParse(_discount.text) ?? 0;
+          final previewSubtotal =
+              subtotal.isFinite && subtotal > 0 ? subtotal : 0.0;
+          final previewDiscount = discount.isFinite
+              ? discount.clamp(0.0, previewSubtotal).toDouble()
+              : 0.0;
+          final totals = DocumentTotals.calculate(
+            subtotal: previewSubtotal,
+            discount: previewDiscount,
+            taxRate: _taxRate,
+          );
+
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final wide = constraints.maxWidth > 850;
+              return Row(
+                children: [
+                  Expanded(
+                    flex: wide ? 3 : 1,
+                    child: Column(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: TextField(
+                            controller: _search,
+                            onChanged: (_) => setState(() {}),
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(Icons.search),
+                              labelText: 'ابحث بالاسم أو الكود أو الباركود',
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: filtered.isEmpty
+                              ? const Center(
+                                  child: Text(
+                                    'لا توجد أصناف على الجهاز. اضغط مزامنة لتنزيل الأصناف.',
+                                  ),
+                                )
+                              : GridView.builder(
+                                  padding: const EdgeInsets.all(8),
+                                  gridDelegate:
+                                      SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: wide ? 3 : 2,
+                                    childAspectRatio: 1.55,
+                                    crossAxisSpacing: 8,
+                                    mainAxisSpacing: 8,
+                                  ),
+                                  itemCount: filtered.length,
+                                  itemBuilder: (context, index) {
+                                    final product = filtered[index];
+                                    return Card(
+                                      child: InkWell(
+                                        onTap: () => setState(() {
+                                          _cart[product.id] =
+                                              (_cart[product.id] ?? 0) + 1;
+                                        }),
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(10),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Text(
+                                                product.name,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                              Text(
+                                                '${product.price.toStringAsFixed(2)} ج',
+                                                style: const TextStyle(
+                                                  color: _brand,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                              Text(
+                                                'المتاح: ${product.stock.toStringAsFixed(3)} ${product.unit}',
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color: product.stock < 5
+                                                      ? Colors.deepOrange
+                                                      : Colors.grey,
+                                                ),
+                                              ),
+                                              if (!product.stockInitialized)
+                                                const Text(
+                                                  'الرصيد غير مهيأ',
+                                                  style: TextStyle(
+                                                    color: Colors.red,
+                                                    fontSize: 11,
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (wide) const VerticalDivider(width: 1),
+                  SizedBox(
+                    width: wide ? 350 : constraints.maxWidth * .48,
+                    child: Column(
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Text(
+                            'الفاتورة الحالية',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: ListView(
+                            children: _cart.entries.map((entry) {
+                              final product = products.firstWhere(
+                                (item) => item.id == entry.key,
+                              );
+                              return ListTile(
+                                title: Text(product.name),
+                                subtitle: Text(
+                                  '${entry.value} × ${product.price.toStringAsFixed(2)}',
+                                ),
+                                trailing: Wrap(
+                                  children: [
+                                    IconButton(
+                                      onPressed: () => setState(() {
+                                        _cart[entry.key] = entry.value + 1;
+                                      }),
+                                      icon: const Icon(
+                                        Icons.add_circle_outline,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      onPressed: () => setState(() {
+                                        if (entry.value <= 1) {
+                                          _cart.remove(entry.key);
+                                        } else {
+                                          _cart[entry.key] = entry.value - 1;
+                                        }
+                                      }),
+                                      icon: const Icon(
+                                        Icons.remove_circle_outline,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                          child: Column(
+                            children: [
+                              TextField(
+                                controller: _customer,
+                                decoration: const InputDecoration(
+                                  labelText:
+                                      'معرّف العميل UUID (مطلوب عند وجود متبقي)',
+                                  isDense: true,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _discount,
+                                      keyboardType: TextInputType.number,
+                                      decoration: const InputDecoration(
+                                        labelText: 'الخصم',
+                                        isDense: true,
+                                      ),
+                                      onChanged: (_) => setState(() {}),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _paid,
+                                      keyboardType: TextInputType.number,
+                                      decoration: const InputDecoration(
+                                        labelText: 'المدفوع',
+                                        isDense: true,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              DropdownButtonFormField<String>(
+                                initialValue: _payment,
+                                decoration: const InputDecoration(
+                                  labelText: 'طريقة الدفع',
+                                  isDense: true,
+                                ),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'cash',
+                                    child: Text('نقدي'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'card',
+                                    child: Text('بطاقة'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'bank',
+                                    child: Text('بنك'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'credit',
+                                    child: Text('آجل'),
+                                  ),
+                                ],
+                                onChanged: (value) => setState(
+                                  () => _payment = value ?? 'cash',
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                'الصافي قبل الضريبة: ${(subtotal - discount).toStringAsFixed(2)} ج',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                'الضريبة ${_taxRate.toStringAsFixed(2)}%: ${totals.tax.toStringAsFixed(2)} ج',
+                              ),
+                              Text(
+                                'إجمالي الفاتورة: ${totals.total.toStringAsFixed(2)} ج',
+                              ),
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                width: double.infinity,
+                                child: FilledButton.icon(
+                                  onPressed: _saving
+                                      ? null
+                                      : () => _checkout(products),
+                                  icon: const Icon(Icons.check),
+                                  label: Text(
+                                    _saving
+                                        ? 'جار الحفظ…'
+                                        : 'حفظ الفاتورة دون إنترنت',
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      );
 }
 
 class InventoryScreen extends StatefulWidget{const InventoryScreen({super.key,required this.db,required this.auth,required this.onSync});final DukkanDatabase db;final DukkanAuthService auth;final Future<void> Function() onSync;@override State<InventoryScreen> createState()=>_InventoryScreenState();}
@@ -154,7 +435,176 @@ class _InventoryScreenState extends State<InventoryScreen>{String _search='';
 }
 
 class OpeningBalancesDialog extends StatefulWidget{const OpeningBalancesDialog({super.key,required this.products,required this.branchId});final List<LocalProduct> products;final String branchId;@override State<OpeningBalancesDialog> createState()=>_OpeningBalancesDialogState();}
-class _OpeningBalancesDialogState extends State<OpeningBalancesDialog>{late String _productId;final _quantity=TextEditingController(text:'0');final _cost=TextEditingController(text:'0');final List<Map<String,dynamic>> _lines=[];@override void initState(){super.initState();final pending=widget.products.where((p)=>!p.stockInitialized);_productId=(pending.isNotEmpty?pending.first:widget.products.first).id;}@override void dispose(){_quantity.dispose();_cost.dispose();super.dispose();}void _add(){final q=double.tryParse(_quantity.text),c=double.tryParse(_cost.text);if(q==null||c==null||!q.isFinite||!c.isFinite||q<0||c<0){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('أدخل كمية وتكلفة صحيحتين.')));return;}if(_lines.any((x)=>x['productId']==_productId)){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تمت إضافة الصنف بالفعل.')));return;}final product=widget.products.firstWhere((p)=>p.id==_productId);setState(()=>_lines.add({'productId':_productId,'quantity':q,'unitCost':c,'name':product.name}));_quantity.text='0';_cost.text=product.cost.toString();} @override Widget build(BuildContext context){final pending=widget.products.where((p)=>!p.stockInitialized).toList();final eligible=pending.isEmpty?widget.products:pending; if(!eligible.any((p)=>p.id==_productId))_productId=eligible.first.id;return AlertDialog(title:const Text('ضبط رصيد أول المدة'),content:SizedBox(width:460,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[const Text('أدخل الكمية والتكلفة لكل صنف غير مهيأ في هذا الفرع. هذه الحركة تُرحّل إلى حساب المخزون والأرصدة الافتتاحية ولا يمكن تكرارها للصنف نفسه.'),const SizedBox(height:12),DropdownButtonFormField<String>(value:_productId,decoration:const InputDecoration(labelText:'الصنف'),items:eligible.map((p)=>DropdownMenuItem(value:p.id,child:Text(p.name,maxLines:1,overflow:TextOverflow.ellipsis))).toList(),onChanged:(v){if(v!=null)setState(()=>_productId=v);}),const SizedBox(height:8),Row(children:[Expanded(child:TextField(controller:_quantity,keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'الكمية'))),const SizedBox(width:8),Expanded(child:TextField(controller:_cost,keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'تكلفة الوحدة')))]),Align(alignment:AlignmentDirectional.centerEnd,child:TextButton.icon(onPressed:_add,icon:const Icon(Icons.add),label:const Text('إضافة الصنف'))),if(_lines.isNotEmpty) ..._lines.map((x)=>ListTile(dense:true,title:Text(x['name'].toString()),subtitle:Text('كمية ${x['quantity']} × تكلفة ${x['unitCost']}'),trailing:IconButton(onPressed:()=>setState(()=>_lines.remove(x)),icon:const Icon(Icons.delete_outline))))])),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('إلغاء')),FilledButton(onPressed:_lines.isEmpty?null:()=>Navigator.pop(context,{'branchId':widget.branchId,'balances':_lines.map((x)=>{'productId':x['productId'],'quantity':x['quantity'],'unitCost':x['unitCost']}).toList()}),child:Text('حفظ ${_lines.length} صنف'))]);}}
+class _OpeningBalancesDialogState extends State<OpeningBalancesDialog> {
+  late String _productId;
+  final _quantity = TextEditingController(text: '0');
+  final _cost = TextEditingController(text: '0');
+  final List<Map<String, dynamic>> _lines = [];
+
+  @override
+  void initState() {
+    super.initState();
+    final pending = widget.products.where((product) => !product.stockInitialized);
+    _productId = (pending.isNotEmpty ? pending.first : widget.products.first).id;
+  }
+
+  @override
+  void dispose() {
+    _quantity.dispose();
+    _cost.dispose();
+    super.dispose();
+  }
+
+  void _add() {
+    final quantity = double.tryParse(_quantity.text);
+    final cost = double.tryParse(_cost.text);
+    if (quantity == null ||
+        cost == null ||
+        !quantity.isFinite ||
+        !cost.isFinite ||
+        quantity < 0 ||
+        cost < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('أدخل كمية وتكلفة صحيحتين.')),
+      );
+      return;
+    }
+    if (_lines.any((line) => line['productId'] == _productId)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تمت إضافة الصنف بالفعل.')),
+      );
+      return;
+    }
+
+    final product =
+        widget.products.firstWhere((item) => item.id == _productId);
+    setState(() {
+      _lines.add({
+        'productId': _productId,
+        'quantity': quantity,
+        'unitCost': cost,
+        'name': product.name,
+      });
+    });
+    _quantity.text = '0';
+    _cost.text = product.cost.toString();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pending =
+        widget.products.where((product) => !product.stockInitialized).toList();
+    final eligible = pending.isEmpty ? widget.products : pending;
+    if (!eligible.any((product) => product.id == _productId)) {
+      _productId = eligible.first.id;
+    }
+
+    return AlertDialog(
+      title: const Text('ضبط رصيد أول المدة'),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'أدخل الكمية والتكلفة لكل صنف غير مهيأ في هذا الفرع. '
+                'هذه الحركة تُرحّل إلى حساب المخزون والأرصدة الافتتاحية '
+                'ولا يمكن تكرارها للصنف نفسه.',
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _productId,
+                decoration: const InputDecoration(labelText: 'الصنف'),
+                items: eligible
+                    .map(
+                      (product) => DropdownMenuItem(
+                        value: product.id,
+                        child: Text(
+                          product.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (value) {
+                  if (value != null) setState(() => _productId = value);
+                },
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _quantity,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'الكمية'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _cost,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration:
+                          const InputDecoration(labelText: 'تكلفة الوحدة'),
+                    ),
+                  ),
+                ],
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton.icon(
+                  onPressed: _add,
+                  icon: const Icon(Icons.add),
+                  label: const Text('إضافة الصنف'),
+                ),
+              ),
+              if (_lines.isNotEmpty)
+                ..._lines.map(
+                  (line) => ListTile(
+                    dense: true,
+                    title: Text(line['name'].toString()),
+                    subtitle: Text(
+                      'كمية ${line['quantity']} × تكلفة ${line['unitCost']}',
+                    ),
+                    trailing: IconButton(
+                      onPressed: () => setState(() => _lines.remove(line)),
+                      icon: const Icon(Icons.delete_outline),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('إلغاء'),
+        ),
+        FilledButton(
+          onPressed: _lines.isEmpty
+              ? null
+              : () => Navigator.pop(context, {
+                    'branchId': widget.branchId,
+                    'balances': _lines
+                        .map((line) => {
+                              'productId': line['productId'],
+                              'quantity': line['quantity'],
+                              'unitCost': line['unitCost'],
+                            })
+                        .toList(),
+                  }),
+          child: Text('حفظ ${_lines.length} صنف'),
+        ),
+      ],
+    );
+  }
+}
 
 class OperationsScreen extends StatefulWidget{const OperationsScreen({super.key,required this.db,required this.auth});final DukkanDatabase db;final DukkanAuthService auth;@override State<OperationsScreen> createState()=>_OperationsScreenState();}
 class _OperationsScreenState extends State<OperationsScreen>{int _tab=0;@override Widget build(BuildContext context)=>Column(children:[NavigationBar(height:68,selectedIndex:_tab,onDestinationSelected:(v)=>setState(()=>_tab=v),destinations:const [NavigationDestination(icon:Icon(Icons.shopping_cart),label:'مشتريات'),NavigationDestination(icon:Icon(Icons.assignment_return),label:'مرتجعات'),NavigationDestination(icon:Icon(Icons.payments),label:'تحصيل/سداد')]),Expanded(child:[PurchaseScreen(db:widget.db,auth:widget.auth),ReturnScreen(db:widget.db,auth:widget.auth),PartyPaymentScreen(db:widget.db,auth:widget.auth)][_tab])]);}
@@ -181,8 +631,111 @@ class _ReportsScreenState extends State<ReportsScreen>{String _kind='trial-balan
   Widget _dataTile(Map<String,dynamic> row)=>Card(child:ListTile(title:Text(row['name']?.toString()??row['description']?.toString()??row['document_id']?.toString()??row['code']?.toString()??row['action']?.toString()??'بيان'),subtitle:Text(row.entries.where((e)=>!['name','description'].contains(e.key)).map((e)=>'${e.key}: ${e.value}').join(' • '))));
 }
 
-class ManagementScreen extends StatelessWidget{const ManagementScreen({super.key,required this.auth,required this.db,required this.onSetupDevice,required this.onSync});final DukkanAuthService auth;final DukkanDatabase db;final Future<void> Function() onSetupDevice,onSync;
-  @override Widget build(BuildContext context)=>ListView(padding:const EdgeInsets.all(12),children:[_manageTile(context,Icons.people,'الموظفون والصلاحيات','إضافة موظف وتحديد دوره','auth/users',auth),_manageTile(context,Icons.store,'الفروع','عرض الفروع وإضافة فرع','branches',auth),_manageTile(context,Icons.people_alt,'العملاء','حسابات العملاء وكشوفهم','parties/customers',auth),_manageTile(context,Icons.local_shipping,'الموردون','حسابات الموردين وكشوفهم','suppliers',auth),_manageTile(context,Icons.qr_code_2,'الأصناف والباركود والرموز الضريبية','إضافة الأصناف وتجهيز أكواد ETA','products',auth),_manageTile(context,Icons.devices,'الأجهزة','تسجيل جهاز أو متابعة الأجهزة','devices',auth,onSetupDevice:onSetupDevice),Card(child:ListTile(leading:const Icon(Icons.fact_check),title:const Text('عمليات تحتاج مراجعة'),subtitle:const Text('عرض العمليات المرفوضة وإعادة إرسالها بعد حل السبب'),onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>ReviewScreen(db:db,auth:auth))))),Card(child:ListTile(leading:const Icon(Icons.sync),title:const Text('مزامنة الآن'),subtitle:const Text('رفع الحركات المعلقة وتنزيل التغييرات'),onTap:onSync)),Card(child:ListTile(leading:const Icon(Icons.receipt_long),title:const Text('الملف الضريبي وإعداد الضريبة'),subtitle:const Text('بيانات التسجيل ومعدل ضريبة القيمة المضافة'),onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>TaxSettingsScreen(auth:auth))))]);
+class ManagementScreen extends StatelessWidget {
+  const ManagementScreen({
+    super.key,
+    required this.auth,
+    required this.db,
+    required this.onSetupDevice,
+    required this.onSync,
+  });
+
+  final DukkanAuthService auth;
+  final DukkanDatabase db;
+  final Future<void> Function() onSetupDevice;
+  final Future<void> Function() onSync;
+
+  @override
+  Widget build(BuildContext context) => ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          _manageTile(
+            context,
+            Icons.people,
+            'الموظفون والصلاحيات',
+            'إضافة موظف وتحديد دوره',
+            'auth/users',
+            auth,
+          ),
+          _manageTile(
+            context,
+            Icons.store,
+            'الفروع',
+            'عرض الفروع وإضافة فرع',
+            'branches',
+            auth,
+          ),
+          _manageTile(
+            context,
+            Icons.people_alt,
+            'العملاء',
+            'حسابات العملاء وكشوفهم',
+            'parties/customers',
+            auth,
+          ),
+          _manageTile(
+            context,
+            Icons.local_shipping,
+            'الموردون',
+            'حسابات الموردين وكشوفهم',
+            'suppliers',
+            auth,
+          ),
+          _manageTile(
+            context,
+            Icons.qr_code_2,
+            'الأصناف والباركود والرموز الضريبية',
+            'إضافة الأصناف وتجهيز أكواد ETA',
+            'products',
+            auth,
+          ),
+          _manageTile(
+            context,
+            Icons.devices,
+            'الأجهزة',
+            'تسجيل جهاز أو متابعة الأجهزة',
+            'devices',
+            auth,
+            onSetupDevice: onSetupDevice,
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.fact_check),
+              title: const Text('عمليات تحتاج مراجعة'),
+              subtitle: const Text(
+                'عرض العمليات المرفوضة وإعادة إرسالها بعد حل السبب',
+              ),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ReviewScreen(db: db, auth: auth),
+                ),
+              ),
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.sync),
+              title: const Text('مزامنة الآن'),
+              subtitle: const Text('رفع الحركات المعلقة وتنزيل التغييرات'),
+              onTap: onSync,
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.receipt_long),
+              title: const Text('الملف الضريبي وإعداد الضريبة'),
+              subtitle: const Text('بيانات التسجيل ومعدل ضريبة القيمة المضافة'),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => TaxSettingsScreen(auth: auth),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
   Widget _manageTile(BuildContext c,IconData icon,String title,String sub,String route,DukkanAuthService auth,{Future<void> Function()? onSetupDevice})=>Card(child:ListTile(leading:Icon(icon),title:Text(title),subtitle:Text(sub),trailing:const Icon(Icons.chevron_left),onTap:()=>Navigator.push(c,MaterialPageRoute(builder:(_)=>EntityManagementScreen(auth:auth,route:route,title:title,onSetupDevice:onSetupDevice)))));
 }
 
@@ -194,7 +747,44 @@ class _EntityManagementScreenState extends State<EntityManagementScreen>{bool _l
   Future<void> _createCustomer()=>_simpleDialog('إضافة عميل',[_FieldSpec('name','اسم العميل'),_FieldSpec('phone','الهاتف'),_FieldSpec('taxRegistrationNumber','رقم التسجيل الضريبي'),_FieldSpec('creditLimit','حد الائتمان')],(v) async { await widget.auth.apiPost('parties/customers',data:{'name':v['name'],'phone':v['phone'],'taxRegistrationNumber':v['taxRegistrationNumber'],'creditLimit':double.tryParse(v['creditLimit']??'0')??0}); });
   Future<void> _createSupplier()=>_simpleDialog('إضافة مورد',[_FieldSpec('name','اسم المورد'),_FieldSpec('phone','الهاتف'),_FieldSpec('taxNumber','رقم التسجيل الضريبي')],(v) async { await widget.auth.apiPost('suppliers',data:{'name':v['name'],'phone':v['phone'],'taxNumber':v['taxNumber']}); });
   Future<void> _createBranch()=>_simpleDialog('إضافة فرع',[_FieldSpec('name','اسم الفرع'),_FieldSpec('code','كود الفرع')],(v) async { await widget.auth.apiPost('branches',data:v); });
-  Future<void> _createProduct()=>_simpleDialog('إضافة صنف',[_FieldSpec('sku','كود الصنف'),_FieldSpec('name','اسم الصنف'),_FieldSpec('barcode','الباركود'),_FieldSpec('unit','الوحدة'),_FieldSpec('price','سعر البيع',keyboardType:TextInputType.number),_FieldSpec('cost','التكلفة',keyboardType:TextInputType.number),_FieldSpec('etaItemCode','كود GS1/EGS (إن وجد)'),_FieldSpec('etaItemCodeType','نوع الكود: GS1 أو EGS'),_FieldSpec('taxCategoryCode','كود فئة الضريبة ETA')],(v) async { await widget.auth.apiPost('products',data:{'sku':v['sku'],'name':v['name'],'barcode':v['barcode'],'unit':v['unit'].isEmpty?'قطعة':v['unit'],'price':double.tryParse(v['price']??''),'cost':double.tryParse(v['cost']??''),'etaItemCode':v['etaItemCode'].isEmpty?null:v['etaItemCode'],'etaItemCodeType':v['etaItemCodeType'].isEmpty?null:v['etaItemCodeType'].toUpperCase(),'taxCategoryCode':v['taxCategoryCode'].isEmpty?null:v['taxCategoryCode']}); });
+  Future<void> _createProduct() => _simpleDialog(
+        'إضافة صنف',
+        [
+          _FieldSpec('sku', 'كود الصنف الفريد'),
+          _FieldSpec('name', 'اسم الصنف'),
+          _FieldSpec('barcode', 'الباركود'),
+          _FieldSpec('unit', 'الوحدة'),
+          _FieldSpec('price', 'سعر البيع', keyboardType: TextInputType.number),
+          _FieldSpec('cost', 'التكلفة', keyboardType: TextInputType.number),
+          _FieldSpec('etaItemCode', 'كود GS1/EGS (إن وجد)'),
+          _FieldSpec('etaItemCodeType', 'نوع الكود: GS1 أو EGS'),
+          _FieldSpec('taxCategoryCode', 'كود فئة الضريبة ETA'),
+        ],
+        (values) async {
+          final sku = (values['sku'] ?? '').trim();
+          if (sku.isEmpty) throw StateError('كود الصنف مطلوب.');
+          final unit = values['unit'] ?? '';
+          final etaCode = (values['etaItemCode'] ?? '').trim();
+          final etaCodeType = (values['etaItemCodeType'] ?? '').trim();
+          final taxCategoryCode = (values['taxCategoryCode'] ?? '').trim();
+          await widget.auth.apiPost(
+            'products',
+            data: {
+              'sku': sku,
+              'name': values['name'],
+              'barcode': values['barcode'],
+              'unit': unit.isEmpty ? 'قطعة' : unit,
+              'price': double.tryParse(values['price'] ?? ''),
+              'cost': double.tryParse(values['cost'] ?? ''),
+              if (etaCode.isNotEmpty) 'etaItemCode': etaCode,
+              if (etaCodeType.isNotEmpty)
+                'etaItemCodeType': etaCodeType.toUpperCase(),
+              if (taxCategoryCode.isNotEmpty)
+                'taxCategoryCode': taxCategoryCode,
+            },
+          );
+        },
+      );
   Future<void> _createUser()=>_simpleDialog('إضافة موظف',[_FieldSpec('username','اسم المستخدم'),_FieldSpec('displayName','اسم الموظف'),_FieldSpec('password','كلمة مرور مؤقتة',obscure:true),_FieldSpec('roleCode','الدور: cashier أو manager'),_FieldSpec('branchId','معرّف الفرع')],(v) async { await widget.auth.apiPost('auth/users',data:{'username':v['username'],'displayName':v['displayName'],'password':v['password'],'roleCode':v['roleCode'],'branchId':v['branchId']}); });
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(widget.title),actions:[IconButton(onPressed:_load,icon:const Icon(Icons.refresh))]),floatingActionButton:widget.route=='devices'?FloatingActionButton.extended(onPressed:widget.onSetupDevice,icon:const Icon(Icons.add),label:const Text('تسجيل جهاز')):FloatingActionButton.extended(onPressed:_create,icon:const Icon(Icons.add),label:const Text('إضافة')),body:_loading?const Center(child:CircularProgressIndicator()):_error!=null?Center(child:Text(_error!)):ListView(children:( _data is List?_data as List:[]).map((e){final row=Map<String,dynamic>.from(e as Map);final name=row['name']??row['displayName']??row['username']??row['id']??'عنصر';return Card(child:ListTile(title:Text(name.toString()),subtitle:Text(row.entries.where((x)=>!['name','displayName','id'].contains(x.key)).map((x)=>'${x.key}: ${x.value}').join(' • ')),onTap:()=>_showDetail(row)));}).toList()));
   void _showDetail(Map<String,dynamic> row){
