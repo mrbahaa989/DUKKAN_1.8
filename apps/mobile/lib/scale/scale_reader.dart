@@ -20,11 +20,23 @@ class ScaleReader {
     try {
       final bytes = BytesBuilder(copy: false);
       final completer = Completer<String>();
-      socket.listen(
+      Timer? settleTimer;
+      final subscription = socket.listen(
         (chunk) {
           bytes.add(chunk);
           final payload = utf8.decode(bytes.toBytes(), allowMalformed: true).trim();
-          if (payload.isNotEmpty && !completer.isCompleted) completer.complete(payload);
+          if (!completer.isCompleted && (payload.contains('\n') || payload.contains('\r'))) {
+            completer.complete(payload);
+            settleTimer?.cancel();
+          } else if (!completer.isCompleted) {
+            settleTimer?.cancel();
+            settleTimer = Timer(const Duration(milliseconds: 120), () {
+              if (!completer.isCompleted) {
+                final settled = utf8.decode(bytes.toBytes(), allowMalformed: true).trim();
+                if (settled.isNotEmpty) completer.complete(settled);
+              }
+            });
+          }
         },
         onError: (Object error) {
           if (!completer.isCompleted) completer.completeError(error);
@@ -39,6 +51,8 @@ class ScaleReader {
         cancelOnError: true,
       );
       final payload = await completer.future.timeout(timeout);
+      settleTimer?.cancel();
+      await subscription.cancel();
       final parsed = parseWeight(payload);
       if (parsed == null) throw FormatException('صيغة وزن الميزان غير معروفة: $payload');
       return ScaleReading(weightKg: parsed.weightKg, stable: parsed.stable, source: 'tcp');

@@ -114,7 +114,7 @@ class DukkanEmptyState extends StatelessWidget {
                 width: 64,
                 height: 64,
                 decoration: BoxDecoration(
-                  color: DukkanUi.brand.withOpacity(.10),
+                  color: DukkanUi.brand.withValues(alpha: .10),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(icon, size: 34, color: DukkanUi.brand),
