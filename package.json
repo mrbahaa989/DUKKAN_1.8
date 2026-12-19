@@ -1,0 +1,22 @@
+{
+  "name": "dukkan-erp",
+  "version": "1.8.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node server.js",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.js",
+    "check:integrations": "node scripts/check-integrations.mjs",
+    "preflight:production": "node scripts/production-preflight.mjs",
+    "test:api": "cd apps/api && node --test test/*.test.mjs",
+    "test:all": "npm test && npm run test:api",
+    "verify:local": "npm run test:all && npm run typecheck && npm run build",
+    "check:release": "node scripts/release-integrity-check.mjs",
+    "preflight:stack": "node scripts/production-stack-preflight.mjs",
+    "check:whatsapp:live": "node scripts/check-whatsapp-live.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0"
+  }
+}

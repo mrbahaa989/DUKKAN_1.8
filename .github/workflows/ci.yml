@@ -1,0 +1,71 @@
+name: CI (local server and PWA)
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Unit and integration tests
+        run: npm test
+      - name: Release integrity (versions, required files, Dart imports)
+        run: npm run check:release
+      - name: Syntax check every shipped script
+        run: |
+          for f in server.js src/*.js public/*.js scripts/*.js scripts/*.mjs; do node --check "$f"; done
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    needs: node
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the production image
+        run: docker build -t dukkan-erp:ci .
+      - name: Start, set up, restart and verify the data survived
+        run: |
+          set -euo pipefail
+          docker volume create dukkan-ci-data >/dev/null
+          run() { docker run -d --name dukkan-ci -p 3000:3000 -v dukkan-ci-data:/data dukkan-erp:ci; }
+          wait_ready() { for i in $(seq 1 30); do curl -fsS http://127.0.0.1:3000/health && return 0; sleep 1; done; docker logs dukkan-ci; return 1; }
+
+          run >/dev/null
+          wait_ready | tee /tmp/health.json
+          grep -q '"storage":"sqlite"' /tmp/health.json
+
+          # Security headers on the app shell
+          curl -fsSI http://127.0.0.1:3000/ | tr -d '\r' | grep -i "^content-security-policy: .*script-src 'self'"
+
+          # First-run setup, then create a product while signed in
+          curl -fsS -c /tmp/jar -H 'content-type: application/json' \
+            -d '{"businessName":"CI Shop","password":"ci-password-2026"}' http://127.0.0.1:3000/api/setup >/dev/null
+          curl -fsS -b /tmp/jar -H 'content-type: application/json' \
+            -d '{"name":"CI product","price":10,"cost":6,"stock":5}' http://127.0.0.1:3000/api/products >/dev/null
+
+          # Stop with SIGTERM (graceful save), start again on the same volume
+          docker stop dukkan-ci >/dev/null
+          docker rm dukkan-ci >/dev/null
+          run >/dev/null
+          wait_ready >/dev/null
+          curl -fsS -c /tmp/jar2 -H 'content-type: application/json' \
+            -d '{"password":"ci-password-2026"}' http://127.0.0.1:3000/api/login >/dev/null
+          curl -fsS -b /tmp/jar2 http://127.0.0.1:3000/api/products | grep -q "CI product"
+
+          # A consistent SQLite snapshot can be downloaded by the owner
+          curl -fsS -b /tmp/jar2 -o /tmp/backup.db http://127.0.0.1:3000/api/backup.db
+          head -c 15 /tmp/backup.db | grep -q "SQLite format 3"
+      - name: Logs on failure
+        if: failure()
+        run: docker logs dukkan-ci || true

@@ -1,0 +1,9 @@
+{
+  "name": "Dukkan ERP",
+  "short_name": "Dukkan",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#142a3b",
+  "description": "إدارة المبيعات والمخزون والحسابات"
+}

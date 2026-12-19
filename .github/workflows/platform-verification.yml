@@ -1,0 +1,96 @@
+name: Platform verification
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-api-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: dukkan_ci
+          POSTGRES_PASSWORD: dukkan_ci_password
+          POSTGRES_DB: dukkan_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dukkan_ci -d dukkan_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      DATABASE_URL: postgresql://dukkan_ci:dukkan_ci_password@localhost:5432/dukkan_ci
+      OFFLINE_GRANT_SECRET: ci-only-secret-never-use-in-production-2026
+      PORT: 3199
+      API_BASE_URL: http://127.0.0.1:3199
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install API dependencies
+        run: npm install --no-audit --no-fund
+      - name: Build NestJS API
+        run: npm run build
+      - name: Apply all PostgreSQL migrations
+        run: npm run migration:run
+      - name: Run API domain tests
+        run: npm run test:domain
+      - name: Start API and test two-device synchronization on PostgreSQL
+        run: |
+          node dist/main.js > "$RUNNER_TEMP/dukkan-api.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/dukkan-api.pid"
+          node test/two-device-postgres-smoke.mjs
+      - name: Print API logs on failure
+        if: failure()
+        run: cat "$RUNNER_TEMP/dukkan-api.log" || true
+
+  flutter-builds:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Android platform files when absent
+        run: |
+          if [ ! -d android ]; then flutter create --platforms=android --org com.dukkan --project-name dukkan_mobile .; fi
+      - name: Resolve Flutter packages
+        run: flutter pub get
+      - name: Generate Drift database code
+        run: dart run build_runner build --delete-conflicting-outputs
+      - name: Prepare matching Drift WebAssembly and worker assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh tool/prepare_drift_web_assets.sh
+      - name: Analyze Flutter application
+        run: flutter analyze
+      - name: Run Flutter unit tests
+        run: flutter test
+      - name: Build Android debug APK
+        run: flutter build apk --debug
+      - name: Build Flutter Web
+        run: flutter build web --release
+      - name: Upload Android and Web build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dukkan-mobile-builds
+          path: |
+            apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
+            apps/mobile/build/web
+          if-no-files-found: error

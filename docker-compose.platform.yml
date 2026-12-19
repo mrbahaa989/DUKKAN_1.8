@@ -1,0 +1,75 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: dukkan
+      POSTGRES_USER: dukkan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - dukkan-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dukkan -d dukkan"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build: ./apps/api
+    command: ["node", "scripts/migrate.mjs"]
+    environment:
+      DATABASE_URL: postgresql://dukkan:${POSTGRES_PASSWORD}@postgres:5432/dukkan
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: ./apps/api
+    restart: unless-stopped
+    environment:
+      PORT: 3100
+      DATABASE_URL: postgresql://dukkan:${POSTGRES_PASSWORD}@postgres:5432/dukkan
+      PG_POOL_MAX: 10
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+      OFFLINE_GRANT_SECRET: ${OFFLINE_GRANT_SECRET:?Set OFFLINE_GRANT_SECRET in .env}
+      ETA_BASE_URL: ${ETA_BASE_URL:-}
+      ETA_CLIENT_ID: ${ETA_CLIENT_ID:-}
+      ETA_CLIENT_SECRET: ${ETA_CLIENT_SECRET:-}
+      ETA_ESEAL_CERT_PATH: ${ETA_ESEAL_CERT_PATH:-}
+    volumes:
+      - ./secrets:/run/secrets:ro
+    ports:
+      - "3100:3100"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    # The host bind mount may be created root-owned by Docker; this helper only runs pg_dump/pg_restore.
+    user: "0:0"
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: dukkan
+      PGUSER: dukkan
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+    volumes:
+      - ./backup:/opt/dukkan-backup:ro
+      - ./backups:/backups
+    entrypoint: ["sh", "/opt/dukkan-backup/backup-loop.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  dukkan-postgres:

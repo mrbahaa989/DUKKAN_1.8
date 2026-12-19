@@ -1,0 +1,10 @@
+node_modules
+data
+.env*
+!.env.example
+!.env.production.example
+!.env.full-stack.production.example
+.git
+test
+backups
+secrets

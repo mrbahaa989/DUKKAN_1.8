@@ -1,0 +1,27 @@
+Dukkan ERP 1.8.0 - verification record
+
+Verified in the development environment:
+- npm test: 85/85 passed (59 pre-existing + 26 new: SQLite store, migration, backup tool, security hardening, restaurant floor/kitchen/roles)
+- npm run test:api: 13/13 passed (domain, readiness and module-wiring tests only; no PostgreSQL)
+- npm run typecheck: passed
+- npm run check:release: source integrity passed (apps/mobile/lib/data/local_db.dart now present)
+- node --check across server.js, src/, public/, scripts/: passed
+- Real Chromium run with the strict CSP: waiter takes a table order, adds a second round, kitchen sees the added dish and marks it ready,
+  waiter serves, collects and closes; no console errors or CSP violations; kitchen ticket shows no prices.
+- Process-level run of the Docker smoke steps (start, first-run setup, SIGTERM, restart on the same data folder, login, data present,
+  SQLite snapshot download, second instance refused).
+- Storage benchmark: 60k sales / 150k stock moves / 30k audit rows: ~70 ms per save after one sale; ~1 s to open.
+
+Not verified (no Flutter/Dart, Docker, PostgreSQL or network access in the environment):
+- apps/mobile/lib/data/local_db.dart and apps/mobile/test/local_db_test.dart were written against the sync contract in
+  apps/api/src/sync/sync.service.ts but have NEVER been compiled or run. Run scripts/prepare-mobile-android.sh (or the flutter-builds CI job)
+  to generate Drift code, analyze, test and build. Expect to fix small compile/lint errors on the first run.
+- Flutter APK / Web build; Android platform project is generated at build time and not bundled.
+- NestJS build, PostgreSQL migrations, two-device synchronization (platform-verification.yml covers these in CI).
+- apps/api/package-lock.json is not bundled; generate it with a networked npm install and commit it.
+- The Docker image build itself (the ci.yml docker-smoke job does it on GitHub).
+- ETA signing/submission, WhatsApp live credentials, printers, scanners, scales, device acceptance, backup/restore drill on production data.
+- No external penetration test.
+
+The local Node/SQLite/PWA application is a tested pilot-ready build for a single shop on a single server.
+The multi-device Flutter + NestJS + PostgreSQL platform is NOT release-ready until its CI jobs pass.

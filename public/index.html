@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="دكان — نظام عربي لإدارة المبيعات والمخزون والعملاء والموردين والتقارير.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#0F766E">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/icon-180.png">
+<title>دكان — إدارة المبيعات والمخزون والحسابات</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<style>
+  .labels { display: grid; grid-template-columns: repeat(auto-fill, 52mm); gap: 4mm; }
+  .lbl { border: 1px dashed #999; padding: 2mm; text-align: center; font-size: 11px; color: #000; background: #fff; }
+  .lbl img { width: 100%; height: 14mm; }
+  #print { display: none; }
+  @media print {
+    body > *:not(#print) { display: none !important; }
+    #print { display: block; color: #000; font: 12px/1.45 "Segoe UI", "Noto Sans Arabic", Tahoma, sans-serif; }
+    #print.thermal { width: 72mm; }
+    #print .r { display: flex; justify-content: space-between; gap: 8px; }
+    #print hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; }
+    #print .lbl { border: 0; }
+    @page { margin: 4mm; }
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast" role="status"></div>
+<div id="print"></div>
+<script src="app.js"></script>
+<script src="pages.js"></script>
+<script src="pages-fin.js"></script>
+  <script src="pages-sys.js"></script>
+  <script src="pages-crm.js"></script>
+  <script src="pages-orders.js"></script>
+  <script src="shortcuts.js"></script>
+  <script src="pages-ai.js"></script>
+  <script src="pages-restaurant.js"></script>
+<script src="ux.js"></script>
+<script src="sw-register.js"></script>
+</body>
+</html>
