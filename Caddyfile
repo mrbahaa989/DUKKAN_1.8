@@ -1,0 +1,18 @@
+{$DUKKAN_DOMAIN} {
+    encode zstd gzip
+    reverse_proxy dukkan:3000 {
+        # Replace any client-supplied forwarding header with Caddy's observed client IP.
+        header_up X-Forwarded-For {http.request.remote.host}
+    }
+    header {
+        -Server
+        X-Content-Type-Options nosniff
+        Referrer-Policy strict-origin-when-cross-origin
+        X-Frame-Options SAMEORIGIN
+        Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+    }
+    log {
+        output stdout
+        format console
+    }
+}

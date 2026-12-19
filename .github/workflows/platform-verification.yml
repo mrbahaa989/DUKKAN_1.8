@@ -1,0 +1,194 @@
+name: Platform verification
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-api-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: dukkan_ci
+          POSTGRES_PASSWORD: dukkan_ci_password
+          POSTGRES_DB: dukkan_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dukkan_ci -d dukkan_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      DATABASE_URL: postgresql://dukkan_ci:dukkan_ci_password@localhost:5432/dukkan_ci
+      OFFLINE_GRANT_SECRET: ci-only-secret-never-use-in-production-2026
+      PORT: 3199
+      API_BASE_URL: http://127.0.0.1:3199
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install API dependencies
+        run: npm install --no-audit --no-fund
+      - name: Build NestJS API
+        run: npm run build
+      - name: Apply all PostgreSQL migrations
+        run: npm run migration:run
+      - name: Run API domain tests
+        run: npm run test:domain
+      - name: Start API and test two-device synchronization on PostgreSQL
+        run: |
+          node dist/main.js > "$RUNNER_TEMP/dukkan-api.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/dukkan-api.pid"
+          node test/two-device-postgres-smoke.mjs
+      - name: Create and restore a PostgreSQL backup smoke copy
+        run: |
+          mkdir -p "$RUNNER_TEMP/dukkan-backups"
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGDATABASE=dukkan_ci -e PGUSER=dukkan_ci \
+            -e PGPASSWORD=dukkan_ci_password -e BACKUP_DIR=/backups -e BACKUP_RETENTION_DAYS=30 \
+            -v "$GITHUB_WORKSPACE/backup:/opt/dukkan-backup:ro" -v "$RUNNER_TEMP/dukkan-backups:/backups" \
+            postgres:16-alpine sh /opt/dukkan-backup/backup.sh
+          DUMP=$(find "$RUNNER_TEMP/dukkan-backups" -name 'dukkan-*.dump' -type f | sort | tail -1)
+          test -n "$DUMP"
+          docker run --rm --network host \
+            -e PGPASSWORD=dukkan_ci_password \
+            postgres:16-alpine sh -lc 'psql -h 127.0.0.1 -U dukkan_ci -d dukkan_ci -c "drop database if exists dukkan_restore_smoke" -c "create database dukkan_restore_smoke"'
+          DUMP_NAME=$(basename "$DUMP")
+          docker run --rm --network host \
+            -e DATABASE_URL=postgresql://dukkan_ci:dukkan_ci_password@127.0.0.1:5432/dukkan_restore_smoke \
+            -v "$RUNNER_TEMP/dukkan-backups:/backups:ro" \
+            -v "$GITHUB_WORKSPACE/backup:/opt/dukkan-backup:ro" \
+            postgres:16-alpine sh /opt/dukkan-backup/restore.sh "/backups/$DUMP_NAME"
+        continue-on-error: false
+      - name: Print API logs on failure
+        if: failure()
+        run: cat "$RUNNER_TEMP/dukkan-api.log" || true
+
+  flutter-builds:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Android platform files when absent
+        run: |
+          if [ ! -d android ]; then
+            had_widget_test=false
+            if [ -f test/widget_test.dart ]; then had_widget_test=true; fi
+            flutter create --platforms=android --org com.dukkan --project-name dukkan_mobile .
+            if [ "$had_widget_test" = false ]; then rm -f test/widget_test.dart; fi
+          fi
+      - name: Resolve Flutter packages
+        run: flutter pub get
+      - name: Verify stable Android package ID
+        run: |
+          test -f android/app/build.gradle.kts
+          grep -F 'namespace = "com.dukkan.dukkan_mobile"' android/app/build.gradle.kts
+          grep -F 'applicationId = "com.dukkan.dukkan_mobile"' android/app/build.gradle.kts
+      - name: Generate Drift database code
+        run: dart run build_runner build --delete-conflicting-outputs
+      - name: Prepare matching Drift worker and SQLite WebAssembly assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh tool/prepare_drift_web_assets.sh
+      - name: Analyze Flutter application
+        run: flutter analyze --no-fatal-infos
+      - name: Run Flutter unit tests
+        run: flutter test
+      - name: Build Android debug APK
+        run: flutter build apk --debug
+      - name: Build Flutter Web
+        run: flutter build web --release
+      - name: Upload Android and Web build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dukkan-mobile-builds
+          path: |
+            apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
+            apps/mobile/build/web
+          if-no-files-found: error
+
+  flutter-release-signed:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Verify release signing secrets
+        id: signing
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Release signing secrets are not configured; unsigned release artifacts will be produced."
+          fi
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Generate Android platform files
+        run: |
+          flutter create --platforms=android --org com.dukkan --project-name dukkan_mobile .
+      - name: Resolve Flutter packages
+        run: flutter pub get
+      - name: Generate Drift database code
+        run: dart run build_runner build --delete-conflicting-outputs
+      - name: Configure stable release signing
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: sh tool/configure_android_release_signing.sh
+      - name: Build signed Android release APK
+        if: steps.signing.outputs.ready == 'true'
+        run: flutter build apk --release
+      - name: Build Android App Bundle
+        if: steps.signing.outputs.ready == 'true'
+        run: flutter build appbundle --release
+      - name: Verify signed Android APK and print signing certificate
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: sh tool/verify_android_release.sh
+      - name: Build unsigned Android release APK
+        if: steps.signing.outputs.ready != 'true'
+        run: flutter build apk --release
+      - name: Build unsigned Android App Bundle
+        if: steps.signing.outputs.ready != 'true'
+        run: flutter build appbundle --release
+      - name: Upload signed release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dukkan-mobile-release
+          path: |
+            apps/mobile/build/app/outputs/flutter-apk/app-release.apk
+            apps/mobile/build/app/outputs/bundle/release/app-release.aab
+          if-no-files-found: error

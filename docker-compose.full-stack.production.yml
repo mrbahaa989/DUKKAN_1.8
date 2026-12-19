@@ -1,0 +1,145 @@
+name: dukkan-production
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: dukkan
+      POSTGRES_USER: dukkan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}
+    volumes:
+      - dukkan-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dukkan -d dukkan"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks: [dukkan-private]
+
+  migrate:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+      target: build
+    command: ["node", "scripts/migrate.mjs"]
+    environment:
+      DATABASE_URL: postgresql://dukkan:${POSTGRES_PASSWORD}@postgres:5432/dukkan
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    networks: [dukkan-private]
+
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+      target: runtime
+    image: dukkan-api:${DUKKAN_VERSION:-1.8.0}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3100
+      DATABASE_URL: postgresql://dukkan:${POSTGRES_PASSWORD}@postgres:5432/dukkan
+      PG_POOL_MAX: ${PG_POOL_MAX:-10}
+      PG_SSL: "false"
+      CORS_ORIGIN: https://${DUKKAN_DOMAIN}
+      OFFLINE_GRANT_SECRET: ${OFFLINE_GRANT_SECRET:?Set OFFLINE_GRANT_SECRET in .env.production}
+    expose: ["3100"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    security_opt: ["no-new-privileges:true"]
+    networks: [dukkan-private]
+
+  dukkan:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: dukkan-web:${DUKKAN_VERSION:-1.8.0}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATA_DIR: /data
+      SETUP_TOKEN: ${SETUP_TOKEN:?Set SETUP_TOKEN in .env.production}
+      DEMO_MODE: "false"
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_GRAPH_API_VERSION: ${WHATSAPP_GRAPH_API_VERSION:-v27.0}
+    expose: ["3000"]
+    volumes:
+      - dukkan-json-data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    security_opt: ["no-new-privileges:true"]
+    networks: [dukkan-private]
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    user: "0:0"
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: dukkan
+      PGUSER: dukkan
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+    volumes:
+      - ./backup:/opt/dukkan-backup:ro
+      - ./backups:/backups
+    entrypoint: ["sh", "/opt/dukkan-backup/backup-loop.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks: [dukkan-private]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DUKKAN_DOMAIN: ${DUKKAN_DOMAIN:?Set DUKKAN_DOMAIN in .env.production}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile.full-stack:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+      dukkan:
+        condition: service_healthy
+    security_opt: ["no-new-privileges:true"]
+    networks: [dukkan-private]
+
+volumes:
+  dukkan-postgres:
+  dukkan-json-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  dukkan-private:
+    driver: bridge

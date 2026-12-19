@@ -1,0 +1,57 @@
+# Production deployment for ONE customer/business installation.
+# Set DUKKAN_DOMAIN and SETUP_TOKEN in .env before starting.
+services:
+  dukkan:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: dukkan-erp:${DUKKAN_VERSION:-1.8.0}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      TRUST_PROXY: "true"
+      PORT: 3000
+      DATA_DIR: /data
+      SETUP_TOKEN: ${SETUP_TOKEN:?Set a long random SETUP_TOKEN in .env}
+    volumes:
+      - dukkan-data:/data
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - dukkan-internal
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DUKKAN_DOMAIN: ${DUKKAN_DOMAIN:?Set DUKKAN_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      dukkan:
+        condition: service_healthy
+    networks:
+      - dukkan-internal
+
+volumes:
+  dukkan-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  dukkan-internal:
+    driver: bridge

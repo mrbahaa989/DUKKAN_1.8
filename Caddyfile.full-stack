@@ -1,0 +1,31 @@
+{$DUKKAN_DOMAIN} {
+    encode zstd gzip
+
+    # Keep the PostgreSQL-backed Flutter API private behind HTTPS.
+    handle /api/v1/* {
+        reverse_proxy api:3100 {
+            header_up X-Forwarded-For {http.request.remote.host}
+        }
+    }
+
+    # Legacy PWA, JSON data store, and Meta WhatsApp webhook/API.
+    handle {
+        reverse_proxy dukkan:3000 {
+            header_up X-Forwarded-For {http.request.remote.host}
+        }
+    }
+
+    header {
+        -Server
+        X-Content-Type-Options nosniff
+        Referrer-Policy strict-origin-when-cross-origin
+        X-Frame-Options SAMEORIGIN
+        Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    }
+
+    log {
+        output stdout
+        format console
+    }
+}
