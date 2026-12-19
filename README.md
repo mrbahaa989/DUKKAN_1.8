@@ -305,6 +305,143 @@ WHATSAPP_GRAPH_API_VERSION=
 - [ ] تم تأجيل ETA حتى اكتمال الاعتماد والشهادة والاختبارات.
 - [ ] تم توقيع عقد توفر وRPO/RTO وحماية البيانات ومسؤولية دعم الأجهزة.
 
+### دليل تجربة جميع التحديثات الجديد
+
+نفّذ الفحوص التالية في بيئة staging قبل الانتقال للإنتاج:
+
+#### 1. تشغيل النسخة القديمة PWA واختبارها
+
+```bash
+npm ci
+npm test
+npm run typecheck
+npm run build
+npm start
+```
+
+- افتح `http://localhost:3000`.
+- أنشئ مالكًا، وأدخل نوع النشاط والأصناف والسعر والتكلفة والحد الأدنى والرصيد الافتتاحي.
+- جرّب بيعًا نقديًا، وبيعًا آجلًا، ومرتجعًا، ومشتريات، وجردًا.
+- تأكد أن كود SKU يظهر ولا تقبل صنفين نفس الكود؛ اختبار الكود الحرفي حساس لحالة الأحرف، فلا يميز بين `A1` و`a1`.
+- صدّر قائمة الأصناف وCSV، جرّب الاستيراد مرة ثانية، وتأكد أن الصنف الحالي يُحدَّث ولا يُنشأ مكررًا.
+- أنشئ نسخة احتياطية PWA أو انسخ مجلد `DATA_DIR` بعد إيقاف الخادم.
+
+#### 2. تشغيل API وPostgreSQL
+
+```bash
+cp .env.example .env
+# اضبط POSTGRES_PASSWORD وOFFLINE_GRANT_SECRET وDATABASE_URL
+docker compose -f docker-compose.platform.yml up --build -d
+docker compose -f docker-compose.platform.yml ps
+
+cd apps/api
+npm ci
+npm run build
+npm run migration:run
+npm run test:domain
+npm run pwa:import
+```
+
+- افحص `/api/v1/health` ويجب أن يرجع ready عند اتصال PostgreSQL.
+- أنشئ tenant وbranch وowner بالأوامر الموجودة في هذا الدليل.
+- افتح `/api/v1/products` وتأكد أن الصنف يحتاج SKU ولا يقبل كودًا مكررًا.
+- افتح `/api/v1/reports/dashboard`, `/forecast`, `/slow-movers`, `/anomalies`, `/reconciliation`, و`/low-stock`.
+- لا يعتبر التقرير دليلاً محاسبيًا نهائيًا؛ قارن أرقام كل تقرير مع journal_lines وميزان المراجعة والمحاسب.
+
+#### 3. تجربة Flutter offline-first
+
+```bash
+cd apps/mobile
+flutter pub get
+dart run build_runner build --delete-conflicting-outputs
+flutter analyze
+flutter test
+flutter build apk --debug
+flutter build apk --release
+flutter build appbundle --release
+flutter build web --release
+```
+
+- سجل دخول المستخدم وسجل الجهاز واختبر تنزيل الكتالوج.
+- نفّذ عملية بيع ومشتريات ومرتجع وتحصيل وانتظر حفظها في outbox.
+- افصل الإنترنت، نفّذ البيع، أعِد الاتصال، وتحقق من رفع الحدث مرة واحدة فقط.
+- جرّب جهازين على نفس الفرع برصيد واحد؛ يجب أن يقبل الأول ويرفض الثاني بسجل مراجعة واضح.
+- ضع حدثًا مرفوضًا وتأكد أن المزامنة لا ترسل حدثًا لاحقًا قبل معالجة المراجعة.
+- افتح التطبيق على هاتف جديد، أعد الاتصال، وتأكد أن catalog وstock يظهران من الخادم دون تكرار الرصيد القديم.
+
+#### 4. تجربة الميزان الإلكتروني
+
+- وصل الميزان والهاتف أو الشبكة، وأدخل IP والمنفذ داخل شاشة إعدادات البيع.
+- اختبر الوزن المستقر: `ST,GS,+1.234 kg`.
+- اختبر الجرام: `ST 1250 g`.
+- اختبر حالة الحركة: `US,GS,1.234 kg` وتأكد أنها لا تُقبل للصنف الموزون.
+- أوقف اتصال الميزان ثم اختر صنفًا موزونًا؛ يجب أن يظهر خطأ وعدم إضافة كمية بلا وزن.
+- قارن الوزن المقبول مع الميزان المعتمد؛ لا تعتمد الحزمة على بروتوكول موديل غير مختبر فعليًا.
+
+#### 5. اختبار المصالحة والمخزون
+
+- سجّل رصيد أول المدة، نفّذ بيعًا، بيع مرتجعًا، ومشتريات ومرتجع مشتريات.
+- افتح تقرير `reconciliation` وتأكد أن:
+  - journal debit يساوي credit.
+  - قيمة المخزون تساوي balance حساب المخزون.
+  - uninitialized stock lines يساوي صفرًا بعد إعداد الأرصدة.
+- افتح low-stock وslow-movers وتحقق أن الحد والنتائج تتعلق بالفرع المصرح به.
+
+#### 6. اختبار واجهة المستخدم والتجربة
+
+- اختبر شاشة الدخول على هاتف RTL صغير وشاشة RTL عريضة وإدخال عنوان غير صحيح.
+- اختبر البحث بلا نتائج والفاتورة الفارغة والمزامنة الناجحة والمرفوضة والانقطاع.
+- تأكد أن الأزرار لا تقل عن هدف لمس مناسب وأن حالات الخطأ يمكن قراءتها بالسكرين ريدر.
+- اختبر PWA من Chrome على localhost أو HTTPS، ثم اختبر التثبيت والإعادة الفتح وفتح الصفحة بعد فقد الشبكة.
+- اختبر Flutter في وضع Light وZoom وLandscape وشاشة من ارتفاع 667 بكسل فأقل.
+
+#### 7. تجربة النسخ والاستعادة
+
+```bash
+docker compose -f docker-compose.platform.yml run --rm backup
+backup/restore.sh /backups/dukkan-YYYYMMDDTHHMMSSZ.dump
+```
+
+- لا تستعمل أمر restore على قاعدة الإنتاج؛ استخدم قاعدة staging أو قاعدة جديدة منفصلة.
+- تحقق من SHA-256، وعدد tenants وbranches وproducts وsales وjournal lines.
+- أعد تشغيل API وتحقق من `/health` ومن تسجيل دخول مالك staging.
+
+#### 8. تشغيل GitHub CI
+
+من GitHub Actions شغّل workflow باسم `Platform verification` يدويًا على الفرع الذي تريد اختباره.
+
+النشر يختبر:
+
+- NestJS build.
+- migrations PostgreSQL.
+- API domain tests.
+- sync between two devices.
+- PostgreSQL dump/checksum/restore smoke.
+- Flutter analyze/tests.
+- Android Debug APK.
+- Android Release APK/AAB.
+- Flutter Web.
+
+لا تعتبر CI نجاحًا لحزمة عمل إنتاجية قبل اختبار Android/PWA حقيقيين والميزان والطابعة والباركود والنسخ والرجوع للبيانات.
+
+#### 9. تجربة التوقيع والـRelease
+
+راجع `docs/ANDROID_SIGNING_PLAY_AR.md`.
+
+- لا تطبع كلمات أسرار keystore في terminal public أو Git.
+- اربط أسرار GitHub الأربعة يدويًا.
+- شغّل workflow اليدوي.
+- تأكد أن package ID هو `com.dukkan.dukkan_mobile`.
+- أنزل APK/AAB وتحقق من SHA-1/SHA-256 عبر Workflow أو `apksigner`.
+- جرّب تثبيت AAB/APK في Internal Testing ثم ترقية الإصدار بنسخة جديدة لنفس Package ID.
+
+**التحديثات الناجحة الأخيرة:**
+
+- CI run للمزايا الموسعة: `50474519237`
+- CI للتكاملات والذكاء الأعمال: `50476010431`
+- CI لـUX: `50477360568`
+- CI لتوقيع Android والPackage ID: `50478280817`
+
 ### الأوامر العامة
 
 ```bash
