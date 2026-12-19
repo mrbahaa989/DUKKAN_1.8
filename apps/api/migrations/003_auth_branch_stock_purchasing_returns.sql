@@ -186,9 +186,6 @@ alter table sync_events add constraint sync_events_tenant_branch_fk
   foreign key(tenant_id,branch_id) references branches(tenant_id,id);
 alter table sync_events add constraint sync_events_device_scope_fk
   foreign key(tenant_id,branch_id,device_id) references devices(tenant_id,branch_id,id);
-alter table audit_log add constraint audit_log_tenant_branch_fk
-  foreign key(tenant_id,branch_id) references branches(tenant_id,id);
-
 create table if not exists branch_product_stock (
   branch_id uuid not null references branches(id) on delete cascade,
   product_id uuid not null references products(id) on delete cascade,
@@ -226,6 +223,8 @@ create table if not exists audit_log (
   details jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
+alter table audit_log add constraint audit_log_tenant_branch_fk
+  foreign key(tenant_id,branch_id) references branches(tenant_id,id);
 create index if not exists audit_log_tenant_created on audit_log(tenant_id,created_at desc);
 
 insert into permissions(code,description) values
