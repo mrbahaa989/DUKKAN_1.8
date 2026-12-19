@@ -24,6 +24,8 @@ from pathlib import Path
 path = Path("android/app/build.gradle.kts")
 text = path.read_text()
 if 'signingConfigs' not in text:
+    if 'android {' not in text:
+        raise SystemExit('Unsupported Android Gradle Kotlin DSL layout')
     text = text.replace(
         'android {',
         '''android {

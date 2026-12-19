@@ -454,6 +454,8 @@ DATABASE_URL='postgresql://...' TENANT_ID='...' BRANCH_ID='...' PWA_BACKUP_FILE=
 
 تشغيل workflow يدويًا يبني نسختي `APK` و`AAB` موقّعتين إذا كانت أسرار GitHub الأربعة موجودة: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, و`ANDROID_KEY_PASSWORD`. لا تحفظ كلمات السر أو ملف المفتاح في المستودع. احتفظ بالمفتاح خارج CI، فهو ضروري لتحديث التطبيق لاحقًا.
 
+دليل التوقيع والنشر وGoogle Play موجود في [`docs/ANDROID_SIGNING_PLAY_AR.md`](docs/ANDROID_SIGNING_PLAY_AR.md). المفتاح الحالي ثابت للحزمة `com.dukkan.dukkan_mobile`، وSHA-256 يعرضه workflow بعد بناء توقيع Release.
+
 ### الميزان والمصالحة
 
 تطبيق Flutter يدعم إضافة ميزان TCP بالإعدادات ثم قراءة وزن مستقر قبل إضافة أصناف وحدتها كيلو أو جرام؛ تُرفض الكميات للمنتجات الموزونة إذا كان الوزن غير مستقر. يمكن تسجيل قراءات الميزان في PostgreSQL عبر مسارات الأجهزة للمراجعة والتدقيق.
