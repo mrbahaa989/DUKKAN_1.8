@@ -52,6 +52,26 @@ jobs:
           node dist/main.js > "$RUNNER_TEMP/dukkan-api.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/dukkan-api.pid"
           node test/two-device-postgres-smoke.mjs
+      - name: Create and restore a PostgreSQL backup smoke copy
+        run: |
+          mkdir -p "$RUNNER_TEMP/dukkan-backups"
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGDATABASE=dukkan_ci -e PGUSER=dukkan_ci \
+            -e PGPASSWORD=dukkan_ci_password -e BACKUP_DIR=/backups -e BACKUP_RETENTION_DAYS=30 \
+            -v "$GITHUB_WORKSPACE/backup:/opt/dukkan-backup:ro" -v "$RUNNER_TEMP/dukkan-backups:/backups" \
+            postgres:16-alpine sh /opt/dukkan-backup/backup.sh
+          DUMP=$(find "$RUNNER_TEMP/dukkan-backups" -name 'dukkan-*.dump' -type f | sort | tail -1)
+          test -n "$DUMP"
+          docker run --rm --network host \
+            -e PGPASSWORD=dukkan_ci_password \
+            postgres:16-alpine sh -lc 'psql -h 127.0.0.1 -U dukkan_ci -d dukkan_ci -c "drop database if exists dukkan_restore_smoke" -c "create database dukkan_restore_smoke"'
+          DUMP_NAME=$(basename "$DUMP")
+          docker run --rm --network host \
+            -e DATABASE_URL=postgresql://dukkan_ci:dukkan_ci_password@127.0.0.1:5432/dukkan_restore_smoke \
+            -v "$RUNNER_TEMP/dukkan-backups:/backups:ro" \
+            -v "$GITHUB_WORKSPACE/backup:/opt/dukkan-backup:ro" \
+            postgres:16-alpine sh /opt/dukkan-backup/restore.sh "/backups/$DUMP_NAME"
+        continue-on-error: false
       - name: Print API logs on failure
         if: failure()
         run: cat "$RUNNER_TEMP/dukkan-api.log" || true
@@ -98,4 +118,54 @@ jobs:
           path: |
             apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
             apps/mobile/build/web
+          if-no-files-found: error
+
+  flutter-release-signed:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Verify release signing secrets
+        run: |
+          test -n "$ANDROID_KEYSTORE_BASE64"
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_KEY_ALIAS"
+          test -n "$ANDROID_KEY_PASSWORD"
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Generate Android platform files
+        run: |
+          flutter create --platforms=android --org com.dukkan --project-name dukkan_mobile .
+      - name: Resolve Flutter packages
+        run: flutter pub get
+      - name: Generate Drift database code
+        run: dart run build_runner build --delete-conflicting-outputs
+      - name: Configure stable release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: sh tool/configure_android_release_signing.sh
+      - name: Build signed Android release APK
+        run: flutter build apk --release
+      - name: Build Android App Bundle
+        run: flutter build appbundle --release
+      - name: Upload signed release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dukkan-mobile-release
+          path: |
+            apps/mobile/build/app/outputs/flutter-apk/app-release.apk
+            apps/mobile/build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error

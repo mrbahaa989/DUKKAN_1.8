@@ -11,7 +11,8 @@
     "device:enroll": "node scripts/enroll-device.mjs",
     "owner:create": "node scripts/bootstrap-owner.mjs",
     "test:domain": "node --test test/*.test.mjs",
-    "tenant:create": "node scripts/bootstrap-tenant.mjs"
+    "tenant:create": "node scripts/bootstrap-tenant.mjs",
+    "pwa:import": "node scripts/import-legacy-pwa.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.15",

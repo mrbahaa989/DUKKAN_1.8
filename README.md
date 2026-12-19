@@ -107,6 +107,22 @@ flutter build web --release
 
 ملف `lib/data/local_db.g.dart` مولّد من Drift ولا يُحفظ في Git؛ يجب توليده قبل البناء.
 
+### ترحيل بيانات PWA إلى PostgreSQL
+
+يجب أولًا أخذ نسخة احتياطية PWA والتحقق منها، وتنفيذ الترحيل كمرحلة تجريبية ثم مراجعة التقرير:
+
+```bash
+cd apps/api
+DATABASE_URL='postgresql://...' TENANT_ID='...' BRANCH_ID='...' PWA_BACKUP_FILE='/مسار/dukkan-backup.json' DRY_RUN=true npm run pwa:import
+DATABASE_URL='postgresql://...' TENANT_ID='...' BRANCH_ID='...' PWA_BACKUP_FILE='/مسار/dukkan-backup.json' npm run pwa:import
+```
+
+التشغيل المرحلي ينقل الأصناف ورصيد أول المدة للفرع المحدد فقط ويعمل Audit Log. المبيعات والحركات والجهات والحسابات التاريخية تحتاج مصالحة منفصلة؛ لا يُحذف المصدر القديم ولا تنتقل السجلات بصمت.
+
+### توقيع APK Release
+
+تشغيل workflow يدويًا يبني نسختي `APK` و`AAB` موقّعتين إذا كانت أسرار GitHub الأربعة موجودة: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, و`ANDROID_KEY_PASSWORD`. لا تحفظ كلمات السر أو ملف المفتاح في المستودع. احتفظ بالمفتاح خارج CI، فهو ضروري لتحديث التطبيق لاحقًا.
+
 ### التحقق الآلي
 
 يوجد workflow في `.github/workflows/platform-verification.yml` لتشغيل PostgreSQL 16 مؤقتًا، تطبيق جميع الترحيلات، بناء API، وتشغيل سيناريو تكامل جهازين افتراضيين، ثم توليد Drift وتشغيل Flutter tests وبناء Android وWeb. يحتاج رفع المستودع إلى GitHub أو تشغيل الـworkflow في بيئة CI حتى تُنفذ هذه الخطوات.
