@@ -54,7 +54,7 @@ class ScaleReader {
     var value = double.tryParse(match.group(1)!);
     if (value == null || value < 0) return null;
     final upper = payload.toUpperCase();
-    if (RegExp(r'GRAM|G\b').hasMatch(upper)) value /= 1000;
+    if (RegExp(r'\bGRAM\b|\bG\b').hasMatch(upper)) value /= 1000;
     final stable = !RegExp(r'(UNSTABLE|MOTION|~|\bUS\b)', caseSensitive: false).hasMatch(payload);
     return _ParsedWeight(weightKg: value, stable: stable);
   }
