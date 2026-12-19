@@ -11,6 +11,28 @@ import { RequirePermissions } from '../auth/permissions';
 export class EtaController {
   constructor(@Inject(PG_POOL) private readonly pool:Pool) {}
 
+  @Get('status/all')
+  @RequirePermissions('eta.documents.view')
+  async integrationStatus(@Req() req:any) {
+    const etaCertPath=process.env.ETA_ESEAL_CERT_PATH ?? '';
+    const etaConfigured=Boolean(process.env.ETA_BASE_URL && process.env.ETA_CLIENT_ID && process.env.ETA_CLIENT_SECRET && etaCertPath && existsSync(etaCertPath));
+    const whatsAppConfigured=Boolean(process.env.META_APP_SECRET && process.env.WHATSAPP_VERIFY_TOKEN && process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
+    const integrations=[
+      {type:'eta',status:etaConfigured?'configured':'unconfigured',officialSubmission:false,details:{submissionEnabled:false,certificateLoaded:etaConfigured}},
+      {type:'whatsapp',status:whatsAppConfigured?'configured':'unconfigured',officialSubmission:whatsAppConfigured,details:{outboundApiEnvironment:whatsAppConfigured,secretValuesHidden:true}},
+      {type:'ecommerce',status:'unconfigured',officialSubmission:false,details:{flutterApi:false,pwaLegacyStorefront:true,message:'متطلبات الربط والمتجر الموحد لم تُنفذ تلقائيًا'}},
+    ];
+    for (const integration of integrations) {
+      await this.pool.query(
+        `insert into integration_health(tenant_id,integration_type,status,details,checked_at)
+         values($1,$2,$3,$4,now())
+         on conflict(tenant_id,integration_type) do update set status=excluded.status,details=excluded.details,checked_at=now()`,
+        [req.auth.tenantId,integration.type,integration.status,JSON.stringify(integration.details)],
+      );
+    }
+    return {checkedAt:new Date().toISOString(),integrations};
+  }
+
   @Get('status')
   @RequirePermissions('eta.documents.view')
   async status(@Req() req:any) {

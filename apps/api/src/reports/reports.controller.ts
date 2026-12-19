@@ -4,11 +4,116 @@ import { Pool } from 'pg';
 import { PG_POOL } from '../database/database.module';
 import { SessionAuthGuard, PermissionsGuard } from '../auth/auth.guard';
 import { RequirePermissions } from '../auth/permissions';
+const { movingAverageForecast, statisticalAnomalies } = require('../domain/business-insights.cjs');
 
 @Controller('reports')
 @UseGuards(SessionAuthGuard,PermissionsGuard)
 export class ReportsController {
   constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+
+  @Get('dashboard')
+  @RequirePermissions('reports.view')
+  async dashboard(@Req() req:any,@Query('days') rawDays?:string) {
+    const days=Math.max(7,Math.min(365,Number(rawDays ?? 30)||30));
+    const sales=await this.pool.query(
+      `select coalesce(count(*),0)::int as invoices,
+              coalesce(sum(total),0)::numeric(14,2) as revenue,
+              coalesce(sum(paid),0)::numeric(14,2) as paid,
+              coalesce(sum(total-paid),0)::numeric(14,2) as outstanding
+       from sales where tenant_id=$1 and ($2::uuid is null or branch_id=$2)
+         and created_at>=now()-($3::text||' days')::interval`,
+      [req.auth.tenantId,req.auth.branchId,days],
+    );
+    const gross=await this.pool.query(
+      `select coalesce(sum(si.net_amount-si.cost_amount),0)::numeric(14,2) as gross_profit
+       from sale_items si join sales s on s.id=si.sale_id
+       where s.tenant_id=$1 and ($2::uuid is null or s.branch_id=$2)
+         and s.created_at>=now()-($3::text||' days')::interval`,
+      [req.auth.tenantId,req.auth.branchId,days],
+    );
+    const stock=await this.pool.query(
+      `select coalesce(sum(stock*avg_cost),0)::numeric(14,2) as stock_value,
+              count(*) filter(where initialized=false)::int as uninitialized_lines
+       from branch_product_stock where tenant_id=$1 and ($2::uuid is null or branch_id=$2)`,
+      [req.auth.tenantId,req.auth.branchId],
+    );
+    const overdue=await this.pool.query(
+      `select coalesce(sum(debit-credit),0)::numeric(14,2) as customer_due
+       from party_ledger where tenant_id=$1 and party_type='customer'
+         and ($2::uuid is null or branch_id=$2)`,
+      [req.auth.tenantId,req.auth.branchId],
+    );
+    const s=sales.rows[0], g=gross.rows[0], st=stock.rows[0];
+    const revenue=Number(s.revenue), grossProfit=Number(g.gross_profit);
+    return {
+      periodDays:days,
+      invoices:Number(s.invoices),
+      revenue,
+      paid:Number(s.paid),
+      outstanding:Number(s.outstanding),
+      grossProfit,
+      grossMarginPercent:revenue>0?Math.round(grossProfit/revenue*10000)/100:0,
+      stockValue:Number(st.stock_value),
+      uninitializedStockLines:Number(st.uninitialized_lines),
+      customerDue:Number(overdue.rows[0].customer_due),
+      checkedAt:new Date().toISOString(),
+    };
+  }
+
+  @Get('forecast')
+  @RequirePermissions('reports.view')
+  async forecast(@Req() req:any,@Query('days') rawDays?:string) {
+    const historyDays=Math.max(14,Math.min(180,Number(rawDays ?? 56)||56));
+    const daily=await this.pool.query(
+      `select created_at::date as day,
+              sum(total)::numeric(14,2) as revenue
+       from sales where tenant_id=$1 and ($2::uuid is null or branch_id=$2)
+         and created_at>=now()-($3::text||' days')::interval
+       group by created_at::date order by day`,
+      [req.auth.tenantId,req.auth.branchId,historyDays],
+    );
+    const values=daily.rows.map((r:any)=>Number(r.revenue));
+    const forecast=movingAverageForecast(values,historyDays);
+    return {...forecast,disclaimer:'تقدير تاريخي غير ضمان للمبيعات؛ لا يستبدل خطط المخزون الموسمية أو موافقات المشتريات.'};
+  }
+
+  @Get('slow-movers')
+  @RequirePermissions('inventory.manage')
+  async slowMovers(@Req() req:any,@Query('days') rawDays?:string) {
+    const days=Math.max(7,Math.min(365,Number(rawDays ?? 90)||90));
+    const result=await this.pool.query(
+      `select p.id,p.sku,p.name,p.unit,p.price,b.stock,b.avg_cost,
+              coalesce(x.quantity,0)::numeric(14,3) as sold_quantity,
+              coalesce(x.revenue,0)::numeric(14,2) as revenue
+       from products p join branch_product_stock b on b.product_id=p.id and b.tenant_id=p.tenant_id
+       left join (
+         select si.product_id,s.branch_id,sum(si.quantity)::numeric(14,3) quantity,sum(si.net_amount)::numeric(14,2) revenue
+         from sale_items si join sales s on s.id=si.sale_id
+         where s.tenant_id=$1 and s.created_at>=now()-($3::text||' days')::interval
+         group by si.product_id,s.branch_id
+       ) x on x.product_id=p.id and x.branch_id=b.branch_id
+       where p.tenant_id=$1 and p.active=true and b.initialized=true and ($2::uuid is null or b.branch_id=$2)
+       order by sold_quantity asc,b.stock desc,p.name limit 300`,
+      [req.auth.tenantId,req.auth.branchId,days],
+    );
+    return {periodDays:days,count:result.rowCount,items:result.rows};
+  }
+
+  @Get('anomalies')
+  @RequirePermissions('reports.view')
+  async anomalies(@Req() req:any,@Query('days') rawDays?:string) {
+    const days=Math.max(7,Math.min(90,Number(rawDays ?? 30)||30));
+    const result=await this.pool.query(
+      `select created_at::date as day,count(*)::int invoices,sum(total)::numeric(14,2) revenue
+       from sales where tenant_id=$1 and ($2::uuid is null or branch_id=$2)
+         and created_at>=now()-($3::text||' days')::interval
+       group by created_at::date order by day desc`,
+      [req.auth.tenantId,req.auth.branchId,days],
+    );
+    const values=result.rows.map((r:any)=>Number(r.revenue));
+    const items=statisticalAnomalies(result.rows);
+    return {periodDays:days,items};
+  }
 
   @Get('reconciliation')
   @RequirePermissions('accounting.view')
