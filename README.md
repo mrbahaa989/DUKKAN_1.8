@@ -93,6 +93,82 @@ OFFLINE_GRANT_SECRET=<32-characters-or-more>
 
 في أول تشغيل، أنشئ مالكًا وكلمة مرور قوية، واختر نوع النشاط وحجم المحل ووحدات البيع، ثم أدخل الأصناف والحد الأدنى والمخزون الافتتاحي قبل المبيعات.
 
+### تشغيل المشروع كويب من المصدر
+
+يوجد نوعان للويب ويجب تشغيلهما حسب هدف الاختبار:
+
+#### واجهة PWA وPOS المحلية
+
+هذه واجهة Node الأصلية وتعمل كويب/PWA وتخزن بياناتها في SQLite أو JSON المحلي:
+
+```bash
+cd /مسار/DUKKAN_1.8
+npm ci
+npm run verify:local
+npm start
+```
+
+افتح:
+
+```text
+http://localhost:3000
+```
+
+في Chrome على الهاتف افتح الشبكة المحلية للكمبيوتر:
+
+```text
+http://عنوان-IP-الكمبيوتر:3000
+```
+
+للتثبيت كتطبيق PWA استخدم `localhost` أو موقع HTTPS فقط. لا يعتمد التثبيت على عنوان HTTP عام غير آمن. بعد تشغيل الواجهة يمكنك فتح `/store` للمتجر العام و`/inbox` لصندوق WhatsApp حسب إعدادات الخادم.
+
+#### Flutter Web على PostgreSQL
+
+تعمل واجهة Flutter كويب وتحتاج NestJS وPostgreSQL:
+
+```bash
+docker compose -f docker-compose.platform.yml up --build -d
+
+cd apps/mobile
+flutter pub get
+dart run build_runner build --delete-conflicting-outputs
+flutter build web --release
+python3 -m http.server 8080 --directory build/web
+```
+
+افتح `http://localhost:8080`. Flutter Web يحتاج `flutter_bootstrap.js` وملفات Drift وSQLite WASM مع نفس الدليل ولا يجب رفع مجلد build بدون محتواه الكامل.
+
+رابط API داخل التطبيق يجب أن يكون HTTPS في الإنتاج، ويجب أن يطابق CORS وخادم NestJS. لا تدخل بيانات live في Flutter Web قبل إعداد PostgreSQL والشركة والفرع والجهاز والمالك.
+
+### تشغيل كل المنظومة عبر Docker وHTTPS
+
+النشر الكامل يشغل PWA وAPI وPostgreSQL وCaddy والنسخ الآلية:
+
+```bash
+cp .env.full-stack.production.example .env.production
+# عيّن POSTGRES_PASSWORD وOFFLINE_GRANT_SECRET وSETUP_TOKEN وDUKKAN_DOMAIN
+node scripts/production-stack-preflight.mjs .env.production
+
+docker compose --env-file .env.production \
+  -f docker-compose.full-stack.production.yml config
+
+docker compose --env-file .env.production \
+  -f docker-compose.full-stack.production.yml up --build -d
+
+docker compose --env-file .env.production \
+  -f docker-compose.full-stack.production.yml ps
+```
+
+بعد وصول DNS وTLS افتح:
+
+```text
+https://اسم-النطاق/
+https://اسم-النطاق/store
+https://اسم-النطاق/api/v1/health
+```
+
+لا تنشر المنفذين `3000` و`3100` مباشرة للعامة؛ يستخدمهما Caddy عبر شبكة Docker الخاصة.
+
 ### نشر المنصة الكاملة عبر Docker وHTTPS
 
 ```bash
