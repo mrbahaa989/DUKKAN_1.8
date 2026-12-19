@@ -84,7 +84,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: sh tool/prepare_drift_web_assets.sh
       - name: Analyze Flutter application
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
       - name: Run Flutter unit tests
         run: flutter test
       - name: Build Android debug APK

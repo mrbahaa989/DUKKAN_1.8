@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter/material.dart';
@@ -68,17 +70,73 @@ class HomeScreen extends StatefulWidget {
   final DukkanAuthService auth;final DukkanDatabase db;final String userName;final Future<void> Function() onSignOut;
   @override State<HomeScreen> createState()=>_HomeScreenState();
 }
-class _HomeScreenState extends State<HomeScreen>{
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver{
   int _index=0;bool _syncing=false;String? _syncMessage;
-  Future<void> _sync() async {
-    final saved=await widget.auth.savedCredentials();
-    if(saved['deviceId']==null||saved['deviceToken']==null){await _setupDevice();return;}
+  StreamSubscription? _outboxSubscription;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
+  Timer? _autoSyncDebounce;
+  Set<String> _pendingEventIds={};
+  bool _autoSyncRequested=false;
+  @override void initState(){
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _outboxSubscription=(widget.db.select(widget.db.outboxEvents)..where((t)=>t.state.equals('pending'))).watch().listen((events){
+      final next=events.map((event)=>event.eventId).toSet();
+      if(next.difference(_pendingEventIds).isNotEmpty)_scheduleAutoSync();
+      _pendingEventIds=next;
+    });
+    _connectivitySubscription=Connectivity().onConnectivityChanged.listen((results){
+      if(!results.contains(ConnectivityResult.none))_scheduleAutoSync();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)_sync(quiet:true);});
+  }
+  @override void dispose(){
+    WidgetsBinding.instance.removeObserver(this);
+    _autoSyncDebounce?.cancel();
+    _outboxSubscription?.cancel();
+    _connectivitySubscription?.cancel();
+    super.dispose();
+  }
+  @override void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.resumed)_scheduleAutoSync();
+  }
+  void _scheduleAutoSync(){
+    if(_syncing){_autoSyncRequested=true;return;}
+    _autoSyncDebounce?.cancel();
+    _autoSyncDebounce=Timer(const Duration(milliseconds:500),(){if(mounted)_sync(quiet:true);});
+  }
+  Future<void> _sync({bool quiet=false}) async {
+    if(_syncing){if(quiet)_autoSyncRequested=true;return;}
+    if(!mounted)return;
+    _syncing=true;
     setState(()=>_syncing=true);
     try{
+      final saved=await widget.auth.savedCredentials();
+      if(saved['deviceId']==null||saved['deviceToken']==null){
+        _syncing=false;
+        if(mounted)setState(()=>_syncing=false);
+        if(!quiet&&mounted)await _setupDevice();
+        return;
+      }
+      if(!mounted)return;
       final service=SyncService(widget.db,Dio(),baseUrl:saved['baseUrl']!,deviceId:saved['deviceId']!,deviceToken:saved['deviceToken']!);
-      final result=await service.synchronize();setState(()=>_syncMessage=result['message']?.toString()??'انتهت المزامنة');
-    }catch(e){setState(()=>_syncMessage=e.toString().replaceFirst('Exception: ',''));}
-    finally{if(mounted)setState(()=>_syncing=false);}
+      final result=await service.synchronize();
+      if(mounted){
+        if(!quiet||(result['sent'] as int? ?? 0)>0||result['reviewRequired']==true||result['online']==false||result['error']==true){
+          setState(()=>_syncMessage=result['message']?.toString()??'انتهت المزامنة');
+        }else if(result['online']==true&&result['reviewRequired']!=true){
+          setState(()=>_syncMessage=null);
+        }
+      }
+      if((result['sent'] as int? ?? 0)>=100&&result['reviewRequired']!=true)_scheduleAutoSync();
+    }catch(e){if(mounted)setState(()=>_syncMessage=e.toString().replaceFirst('Exception: ',''));}
+    finally{
+      _syncing=false;
+      if(mounted){
+        setState(()=>_syncing=false);
+        if(_autoSyncRequested){_autoSyncRequested=false;_scheduleAutoSync();}
+      }
+    }
   }
   Future<void> _setupDevice() async {
     try{
@@ -616,9 +674,108 @@ class _PurchaseScreenState extends State<PurchaseScreen>{String? _productId;fina
   @override Widget build(BuildContext context)=>StreamBuilder<List<LocalProduct>>(stream:(widget.db.select(widget.db.localProducts)..orderBy([(t)=>OrderingTerm.asc(t.name)])).watch(),builder:(context,s){final products=s.data??[];if(products.isEmpty)return const Center(child:Text('زامن الأصناف أولًا.'));_productId??=products.first.id;final p=products.firstWhere((x)=>x.id==_productId,orElse:()=>products.first);if(_cost.text.isEmpty)_cost.text=p.cost.toString();final qty=double.tryParse(_qty.text)??0,cost=double.tryParse(_cost.text)??0,discount=double.tryParse(_discount.text)??0,rate=_taxRate;final subtotal=qty*cost;final previewSubtotal=subtotal.isFinite&&subtotal>0?subtotal:0.0;final previewDiscount=discount.isFinite?discount.clamp(0.0,previewSubtotal).toDouble():0.0;final totals=DocumentTotals.calculate(subtotal:previewSubtotal,discount:previewDiscount,taxRate:rate);return ListView(padding:const EdgeInsets.all(16),children:[const Text('تسجيل فاتورة مشتريات',style:TextStyle(fontSize:20,fontWeight:FontWeight.bold)),const SizedBox(height:12),DropdownButtonFormField<String>(value:_productId,decoration:const InputDecoration(labelText:'الصنف'),items:products.map((x)=>DropdownMenuItem(value:x.id,child:Text('${x.name} — ${x.stock.toStringAsFixed(2)}'))).toList(),onChanged:(v){setState(()=>_productId=v);final selected=products.where((x)=>x.id==v);if(selected.isNotEmpty)_cost.text=selected.first.cost.toString();}),const SizedBox(height:10),TextField(controller:_supplier,decoration:const InputDecoration(labelText:'معرّف المورد UUID (مطلوب عند وجود متبقي)')),const SizedBox(height:10),Row(children:[Expanded(child:TextField(controller:_qty,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الكمية'),onChanged:(_)=>setState((){}))),const SizedBox(width:8),Expanded(child:TextField(controller:_cost,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'تكلفة الوحدة'),onChanged:(_)=>setState((){})))]),const SizedBox(height:10),TextField(controller:_discount,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الخصم'),onChanged:(_)=>setState((){})),const SizedBox(height:10),Text('الصافي قبل الضريبة: ${(subtotal-discount).toStringAsFixed(2)} ج'),Text('الضريبة (${rate.toStringAsFixed(2)}%): ${totals.tax.toStringAsFixed(2)} ج'),Text('الإجمالي: ${totals.total.toStringAsFixed(2)} ج'),const SizedBox(height:10),TextField(controller:_paid,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'المدفوع')),DropdownButtonFormField<String>(value:_method,decoration:const InputDecoration(labelText:'طريقة الدفع'),items:const [DropdownMenuItem(value:'cash',child:Text('نقدي')),DropdownMenuItem(value:'bank',child:Text('بنك')),DropdownMenuItem(value:'card',child:Text('بطاقة')),DropdownMenuItem(value:'credit',child:Text('آجل'))],onChanged:(v)=>setState(()=>_method=v??'cash')),const SizedBox(height:16),FilledButton(onPressed:_busy?null:()async{final saved=await widget.auth.savedCredentials();final total=totals.total;setState(()=>_busy=true);try{await widget.db.recordOfflinePurchase(id:_uuid.v4(),deviceId:saved['deviceId']!,actorGrant:await widget.auth.offlineGrant(),items:[{'productId':p.id,'quantity':qty,'unitCost':cost}],total:total,paid:_method=='credit'?0:(double.tryParse(_paid.text.isEmpty?'0':_paid.text)??0),discountAmount:discount,taxRate:rate,paymentMethod:_method,supplierId:_supplier.text.trim().isEmpty?null:_supplier.text.trim());if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم حفظ المشتريات محليًا.')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}finally{if(mounted)setState(()=>_busy=false);}},child:Text(_busy?'جار الحفظ…':'حفظ فاتورة المشتريات'))]);});}
 
 class ReturnScreen extends StatefulWidget{const ReturnScreen({super.key,required this.db,required this.auth});final DukkanDatabase db;final DukkanAuthService auth;@override State<ReturnScreen> createState()=>_ReturnScreenState();}
-class _ReturnScreenState extends State<ReturnScreen>{bool _sale=true;String? _productId;final _doc=TextEditingController();final _qty=TextEditingController(text:'1');String _method='cash';
-  @override void dispose(){_doc.dispose();_qty.dispose();super.dispose();}
-  @override Widget build(BuildContext context)=>StreamBuilder<List<LocalProduct>>(stream:widget.db.select(widget.db.localProducts).watch(),builder:(context,s){final products=s.data??[];if(products.isEmpty)return const Center(child:Text('لا توجد أصناف محلية.'));_productId??=products.first.id;return ListView(padding:const EdgeInsets.all(16),children:[const Text('تسجيل مرتجع',style:TextStyle(fontSize:20,fontWeight:FontWeight.bold)),const SizedBox(height:12),SegmentedButton<bool>(segments:const [ButtonSegment(value:true,label:Text('مرتجع بيع')),ButtonSegment(value:false,label:Text('مرتجع مشتريات'))],selected:{_sale},onSelectionChanged:(v)=>setState(()=>_sale=v.first)),const SizedBox(height:10),TextField(controller:_doc,decoration:InputDecoration(labelText:_sale?'معرّف فاتورة البيع الأصلية':'معرّف فاتورة المشتريات الأصلية')),const SizedBox(height:10),DropdownButtonFormField<String>(value:_productId,decoration:const InputDecoration(labelText:'الصنف'),items:products.map((p)=>DropdownMenuItem(value:p.id,child:Text(p.name))).toList(),onChanged:(v){setState(()=>_productId=v);final selected=products.where((x)=>x.id==v);}),const SizedBox(height:10),TextField(controller:_qty,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الكمية المرتجعة')),const SizedBox(height:10),DropdownButtonFormField<String>(value:_method,decoration:const InputDecoration(labelText:'طريقة التسوية'),items:[DropdownMenuItem(value:'cash',child:Text(_sale?'رد نقدي':'استرداد نقدي من المورد')),DropdownMenuItem(value:'credit',child:Text(_sale?'رصيد للعميل':'خصم من رصيد المورد'))],onChanged:(v)=>setState(()=>_method=v??'cash')),const SizedBox(height:16),FilledButton(onPressed:()async{if(_doc.text.trim().isEmpty||_productId==null){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('أدخل رقم الفاتورة والصنف.')));return;}final saved=await widget.auth.savedCredentials();try{if(_sale){await widget.db.recordOfflineSaleReturn(id:_uuid.v4(),deviceId:saved['deviceId']!,actorGrant:await widget.auth.offlineGrant(),saleId:_doc.text.trim(),items:[{'productId':_productId,'quantity':double.parse(_qty.text)}],refundMethod:_method);}else{await widget.db.recordOfflinePurchaseReturn(id:_uuid.v4(),deviceId:saved['deviceId']!,actorGrant:await widget.auth.offlineGrant(),purchaseId:_doc.text.trim(),items:[{'productId':_productId,'quantity':double.parse(_qty.text)}],refundMethod:_method);}if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم حفظ المرتجع محليًا.')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}},child:const Text('حفظ المرتجع'))]);});}
+class _ReturnScreenState extends State<ReturnScreen> {
+  bool _sale = true;
+  String? _productId;
+  final _doc = TextEditingController();
+  final _qty = TextEditingController(text: '1');
+  String _method = 'cash';
+
+  @override
+  void dispose() {
+    _doc.dispose();
+    _qty.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<List<LocalProduct>>(
+        stream: widget.db.select(widget.db.localProducts).watch(),
+        builder: (context, snapshot) {
+          final products = snapshot.data ?? [];
+          if (products.isEmpty) return const Center(child: Text('لا توجد أصناف محلية.'));
+          _productId ??= products.first.id;
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              const Text('تسجيل مرتجع', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 12),
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(value: true, label: Text('مرتجع بيع')),
+                  ButtonSegment(value: false, label: Text('مرتجع مشتريات')),
+                ],
+                selected: {_sale},
+                onSelectionChanged: (value) => setState(() => _sale = value.first),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _doc,
+                decoration: InputDecoration(labelText: _sale ? 'معرّف فاتورة البيع الأصلية' : 'معرّف فاتورة المشتريات الأصلية'),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                value: _productId,
+                decoration: const InputDecoration(labelText: 'الصنف'),
+                items: products.map((p) => DropdownMenuItem(value: p.id, child: Text(p.name))).toList(),
+                onChanged: (value) => setState(() => _productId = value),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _qty,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'الكمية المرتجعة'),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                value: _method,
+                decoration: const InputDecoration(labelText: 'طريقة التسوية'),
+                items: [
+                  DropdownMenuItem(value: 'cash', child: Text(_sale ? 'رد نقدي' : 'استرداد نقدي من المورد')),
+                  DropdownMenuItem(value: 'credit', child: Text(_sale ? 'رصيد للعميل' : 'خصم من رصيد المورد')),
+                ],
+                onChanged: (value) => setState(() => _method = value ?? 'cash'),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () async {
+                  if (_doc.text.trim().isEmpty || _productId == null) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('أدخل رقم الفاتورة والصنف.')));
+                    return;
+                  }
+                  final saved = await widget.auth.savedCredentials();
+                  try {
+                    if (_sale) {
+                      await widget.db.recordOfflineSaleReturn(
+                        id: _uuid.v4(),
+                        deviceId: saved['deviceId']!,
+                        actorGrant: await widget.auth.offlineGrant(),
+                        saleId: _doc.text.trim(),
+                        items: [{'productId': _productId, 'quantity': double.parse(_qty.text)}],
+                        refundMethod: _method,
+                      );
+                    } else {
+                      await widget.db.recordOfflinePurchaseReturn(
+                        id: _uuid.v4(),
+                        deviceId: saved['deviceId']!,
+                        actorGrant: await widget.auth.offlineGrant(),
+                        purchaseId: _doc.text.trim(),
+                        items: [{'productId': _productId, 'quantity': double.parse(_qty.text)}],
+                        refundMethod: _method,
+                      );
+                    }
+                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ المرتجع محليًا.')));
+                  } catch (error) {
+                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString())));
+                  }
+                },
+                child: const Text('حفظ المرتجع'),
+              ),
+            ],
+          );
+        },
+      );
+}
 
 class PartyPaymentScreen extends StatefulWidget{const PartyPaymentScreen({super.key,required this.db,required this.auth});final DukkanDatabase db;final DukkanAuthService auth;@override State<PartyPaymentScreen> createState()=>_PartyPaymentScreenState();}
 class _PartyPaymentScreenState extends State<PartyPaymentScreen>{String _type='customer',_method='cash';final _party=TextEditingController(),_amount=TextEditingController();@override void dispose(){_party.dispose();_amount.dispose();super.dispose();}@override Widget build(BuildContext context)=>ListView(padding:const EdgeInsets.all(16),children:[const Text('تحصيل من عميل أو سداد لمورد',style:TextStyle(fontSize:20,fontWeight:FontWeight.bold)),const SizedBox(height:12),DropdownButtonFormField<String>(value:_type,decoration:const InputDecoration(labelText:'نوع الطرف'),items:const [DropdownMenuItem(value:'customer',child:Text('عميل — تحصيل')),DropdownMenuItem(value:'supplier',child:Text('مورد — سداد'))],onChanged:(v)=>setState(()=>_type=v??'customer')),const SizedBox(height:10),TextField(controller:_party,decoration:const InputDecoration(labelText:'معرّف العميل أو المورد')),const SizedBox(height:10),TextField(controller:_amount,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'المبلغ')),const SizedBox(height:10),DropdownButtonFormField<String>(value:_method,decoration:const InputDecoration(labelText:'طريقة الدفع'),items:const [DropdownMenuItem(value:'cash',child:Text('نقدي')),DropdownMenuItem(value:'bank',child:Text('بنك')),DropdownMenuItem(value:'card',child:Text('بطاقة'))],onChanged:(v)=>setState(()=>_method=v??'cash')),const SizedBox(height:16),FilledButton(onPressed:()async{final saved=await widget.auth.savedCredentials();try{await widget.db.recordOfflinePartyPayment(id:_uuid.v4(),deviceId:saved['deviceId']!,actorGrant:await widget.auth.offlineGrant(),partyType:_type,partyId:_party.text.trim(),amount:double.parse(_amount.text),paymentMethod:_method);if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم حفظ الحركة. ستُرحّل إلى الحساب عند المزامنة.')));}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}},child:const Text('حفظ الحركة'))]);}

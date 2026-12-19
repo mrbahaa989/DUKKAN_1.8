@@ -49,7 +49,7 @@ class SyncService {
         }
       } on DioException catch (error) {
         for (final e in batch) { await (db.update(db.outboxEvents)..where((t) => t.eventId.equals(e.eventId))).write(OutboxEventsCompanion(lastError: Value(error.message ?? 'Network error'))); }
-        return {'online': true, 'sent': sent, 'message': 'تعذر إكمال المزامنة؛ لم تُحذف العمليات المحلية'};
+        return {'online': true, 'sent': sent, 'error': true, 'message': 'تعذر إكمال المزامنة؛ لم تُحذف العمليات المحلية'};
       }
       if (hadRejected) break; // Never send a later page after an earlier sequence was rejected.
     }

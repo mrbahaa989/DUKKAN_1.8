@@ -90,6 +90,23 @@ export function createApp({ dataDir, setupToken = process.env.SETUP_TOKEN || '',
   const def = defaultData();
   const loaded = store.load();
   const data = loaded ? { ...def, ...loaded, settings: { ...def.settings, ...loaded.settings } } : def;
+  const generateSku = (excludeId) => {
+    let sku;
+    do { sku = `DK-${crypto.randomUUID().replace(/-/g, '').toUpperCase()}`; }
+    while (data.products.some((p) => p.id !== excludeId && String(p.sku || '').trim().toUpperCase() === sku));
+    return sku;
+  };
+  let productSkusChanged = false;
+  const usedSkus = new Set();
+  for (const p of data.products) {
+    let sku = clean(normDigits(p.sku), 40).toUpperCase();
+    if (!sku || usedSkus.has(sku)) {
+      sku = generateSku(p.id);
+      productSkusChanged = true;
+    } else if (p.sku !== sku) productSkusChanged = true;
+    p.sku = sku;
+    usedSkus.add(sku);
+  }
   ensureSyncState(data);
   if (!Array.isArray(data.users)) data.users = [];
   if (!Array.isArray(data.whatsappMessages)) data.whatsappMessages = [];
@@ -107,6 +124,7 @@ export function createApp({ dataDir, setupToken = process.env.SETUP_TOKEN || '',
   let timer;
   const flush = () => { clearTimeout(timer); store.save(data); };
   const save = () => { clearTimeout(timer); timer = setTimeout(flush, 200); };
+  if (productSkusChanged) console.info('Assigned unique codes to legacy products without one or with duplicate codes.');
   flush();
 
   const tz = () => data.settings.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -131,7 +149,7 @@ export function createApp({ dataDir, setupToken = process.env.SETUP_TOKEN || '',
   const newSession = (req, uid) => cookie(req, 'dukkan_session', createSession(data.meta.secret, hashFor(uid), uid), uid === 'owner' ? 30 * 86400 : 14 * 86400);
 
   const product = (id) => data.products.find((p) => p.id === id);
-  const byCode = (code) => { const c = normDigits(code).trim(); return c ? data.products.find((p) => p.active !== false && (p.barcode === c || p.sku.toLowerCase() === c.toLowerCase())) : null; };
+  const byCode = (code) => { const c = normDigits(code).trim(); return c ? data.products.find((p) => p.active !== false && (p.barcode === c || (p.sku || '').toLowerCase() === c.toLowerCase())) : null; };
   const low = (p) => p.active !== false && p.minStock > 0 && p.stock <= p.minStock;
 
   function move(p, type, qty, { cost = p.cost, note = '', ref = '', by = '' } = {}) {
@@ -507,33 +525,44 @@ function sell(b, by, opts = {}) {
     const col = Object.fromEntries(Object.entries(alias).map(([k, names]) => [k, head.findIndex((h) => names.includes(h))]));
     if (col.name < 0) return send(res, 400, { error: 'No name column' });
     let created = 0, updated = 0;
-    for (const r of rows.slice(1)) {
+    const errors = [];
+    for (const [index, r] of rows.slice(1).entries()) {
       const v = (k) => (col[k] >= 0 ? normDigits(r[col[k]] ?? '').trim() : '');
       const name = clean(r[col.name], 120);
       if (!name) continue;
-      let pr = (v('barcode') && data.products.find((x) => x.barcode === v('barcode'))) || (v('sku') && data.products.find((x) => x.sku === v('sku'))) || data.products.find((x) => x.name === name);
+      const sku = clean(v('sku'), 40).toUpperCase();
+      let pr = (v('barcode') && data.products.find((x) => x.barcode === v('barcode'))) || (sku && data.products.find((x) => String(x.sku || '').trim().toUpperCase() === sku)) || data.products.find((x) => x.name === name);
       const fields = { name, barcode: v('barcode'), sku: v('sku'), category: v('category'), unit: v('unit'), price: v('price'), cost: v('cost'), minStock: v('min') };
-      if (!pr) { pr = newProduct(); data.products.push(pr); created++; } else updated++;
-      applyProduct(pr, Object.fromEntries(Object.entries(fields).filter(([, x]) => x !== '')));
+      const isNew = !pr;
+      if (!pr) pr = newProduct();
+      const error = applyProduct(pr, Object.fromEntries(Object.entries(fields).filter(([, x]) => x !== '')));
+      if (error) { errors.push(`Row ${index + 2}: ${error}`); continue; }
+      if (isNew) { data.products.push(pr); created++; } else updated++;
       if (v('stock') !== '') { const target = round3(v('stock')); if (target !== pr.stock) { const diff = round3(target - pr.stock); const wasEmpty = pr.stock === 0; move(pr, 'adjust', diff, { note: 'CSV import', by: req.actor }); if (wasEmpty && diff > 0) books.postOpeningStock(pr, diff, req.actor); else books.postStockCount('csv-' + pr.id + '-' + Date.now(), diff * pr.cost, req.actor); } }
     }
     save();
-    return send(res, 200, { created, updated });
+    return send(res, errors.length ? 400 : 200, { created, updated, ...(errors.length ? { errors } : {}) });
   }
 
-  const newProduct = () => ({ id: crypto.randomUUID(), name: '', sku: '', barcode: '', category: data.settings.categories[0] || '', unit: data.settings.units[0] || '', price: 0, cost: 0, stock: 0, minStock: 0, active: true, createdAt: new Date().toISOString() });
+  const newProduct = () => ({ id: crypto.randomUUID(), name: '', sku: generateSku(), barcode: '', category: data.settings.categories[0] || '', unit: data.settings.units[0] || '', price: 0, cost: 0, stock: 0, minStock: 0, active: true, createdAt: new Date().toISOString() });
   function applyProduct(pr, b) {
-    if (typeof b.name === 'string') pr.name = clean(b.name, 120);
-    for (const k of ['sku', 'barcode']) if (b[k] !== undefined) pr[k] = clean(normDigits(b[k]), 40);
-    for (const k of ['category', 'unit']) if (typeof b[k] === 'string' && b[k].trim()) { pr[k] = clean(b[k], 40); const list = k === 'category' ? data.settings.categories : data.settings.units; if (!list.includes(pr[k])) list.push(pr[k]); }
-    for (const k of ['price', 'cost']) if (b[k] != null && b[k] !== '') pr[k] = Math.max(0, round2(normDigits(b[k])));
-    if (b.minStock != null && b.minStock !== '') pr.minStock = Math.max(0, round3(normDigits(b.minStock)));
-    if (typeof b.active === 'boolean') pr.active = b.active;
-    if (typeof b.public === 'boolean') pr.public = b.public;
-    if (typeof b.description === 'string') pr.description = clean(b.description, 500);
-    if (typeof b.imageUrl === 'string') pr.imageUrl = clean(b.imageUrl, 1000);
-    if (!pr.name) return 'Product name is required';
-    if (pr.barcode && data.products.some((x) => x.id !== pr.id && x.barcode === pr.barcode)) return 'Another product has this barcode';
+    const updated = { ...pr };
+    const addToSettings = [];
+    if (typeof b.name === 'string') updated.name = clean(b.name, 120);
+    if (b.sku !== undefined) updated.sku = clean(normDigits(b.sku), 40).toUpperCase() || generateSku(pr.id);
+    if (b.barcode !== undefined) updated.barcode = clean(normDigits(b.barcode), 40);
+    for (const k of ['category', 'unit']) if (typeof b[k] === 'string' && b[k].trim()) { updated[k] = clean(b[k], 40); addToSettings.push(k); }
+    for (const k of ['price', 'cost']) if (b[k] != null && b[k] !== '') updated[k] = Math.max(0, round2(normDigits(b[k])));
+    if (b.minStock != null && b.minStock !== '') updated.minStock = Math.max(0, round3(normDigits(b.minStock)));
+    if (typeof b.active === 'boolean') updated.active = b.active;
+    if (typeof b.public === 'boolean') updated.public = b.public;
+    if (typeof b.description === 'string') updated.description = clean(b.description, 500);
+    if (typeof b.imageUrl === 'string') updated.imageUrl = clean(b.imageUrl, 1000);
+    if (!updated.name) return 'Product name is required';
+    if (data.products.some((x) => x.id !== updated.id && String(x.sku || '').trim().toUpperCase() === updated.sku)) return 'Another product has this code';
+    if (updated.barcode && data.products.some((x) => x.id !== updated.id && x.barcode === updated.barcode)) return 'Another product has this barcode';
+    Object.assign(pr, updated);
+    for (const k of addToSettings) { const list = k === 'category' ? data.settings.categories : data.settings.units; if (!list.includes(pr[k])) list.push(pr[k]); }
     return null;
   }
 

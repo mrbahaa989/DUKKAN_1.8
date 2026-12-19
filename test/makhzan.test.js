@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { createApp } from '../src/app.js';
+import { createApp, defaultData } from '../src/app.js';
 import { encode128 } from '../src/code128.js';
 
 let app, base, owner, staff, dataDir, hook, hookCalls = [], milk, tea;
@@ -39,13 +39,44 @@ test('Code 128: known pattern and checksum', () => {
   assert.equal(encode128('عربي'), null);
 });
 
+test('legacy products receive unique codes during startup migration', async () => {
+  const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dukkan-legacy-sku-'));
+  const legacyData = defaultData();
+  legacyData.products = [
+    { id: 'legacy-1', name: 'منتج بلا كود', sku: '' },
+    { id: 'legacy-2', name: 'منتج بكود صغير', sku: 'legacy-code' },
+    { id: 'legacy-3', name: 'منتج بكود مكرر', sku: 'LEGACY-CODE' },
+  ];
+  fs.writeFileSync(path.join(legacyDir, 'dukkan.json'), JSON.stringify(legacyData));
+  const legacyApp = createApp({ dataDir: legacyDir, env: { DUKKAN_STORAGE: 'json' } });
+  try {
+    await legacyApp.start(0);
+    const codes = legacyApp.data.products.map((p) => p.sku);
+    assert.ok(codes.every(Boolean));
+    assert.equal(new Set(codes).size, codes.length);
+    assert.equal(codes[1], 'LEGACY-CODE');
+  } finally {
+    await legacyApp.stop();
+    fs.rmSync(legacyDir, { recursive: true, force: true });
+  }
+});
+
 test('products: create with opening stock, unique barcodes, CSV import in Arabic', async () => {
   owner = jarOf(await call('/api/setup', { method: 'POST', body: { businessName: 'ماركت الأمانة', password: 'owner-pass-1' } }));
   let r = await call('/api/products', { method: 'POST', jar: owner, body: { name: 'لبن 1 لتر', barcode: '٦٢٢١٠٠١', price: 42, cost: 35, stock: 10, minStock: 3, category: 'ألبان' } });
   milk = r.body.product;
   assert.equal(milk.barcode, '6221001', 'Arabic digits are normalised');
+  assert.match(milk.sku, /^DK-[A-F0-9]{32}$/, 'products without a supplied code receive a unique code');
   assert.equal(milk.stock, 10);
   assert.equal((await call('/api/products', { method: 'POST', jar: owner, body: { name: 'x', barcode: '6221001' } })).status, 400);
+  r = await call('/api/products', { method: 'POST', jar: owner, body: { name: 'منتج بكود يدوي', sku: 'sku-unique-1' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.product.sku, 'SKU-UNIQUE-1');
+  r = await call('/api/products', { method: 'POST', jar: owner, body: { name: 'كود مكرر', sku: 'Sku-Unique-1' } });
+  assert.equal(r.status, 400, 'product codes are unique regardless of letter case');
+  r = await call('/api/products/' + milk.id, { method: 'PUT', jar: owner, body: { sku: 'sku-unique-1' } });
+  assert.equal(r.status, 400, 'an update cannot take another product code');
+  assert.match(app.data.products.find((p) => p.id === milk.id).sku, /^DK-[A-F0-9]{32}$/, 'a rejected update leaves the original code unchanged');
   const csv = '﻿الاسم,الباركود,القسم,السعر,التكلفة,الكمية,الحد الأدنى\nشاي 250جم,6221002,بقالة,75,62,20,5\n"لبن 1 لتر",6221001,ألبان,45,36,12,3\n';
   r = await call('/api/products/import', { method: 'POST', jar: owner, raw: csv });
   assert.deepEqual(r.body, { created: 1, updated: 1 });
@@ -53,6 +84,7 @@ test('products: create with opening stock, unique barcodes, CSV import in Arabic
   assert.equal(milk.price, 45);
   assert.equal(milk.stock, 12);
   tea = app.data.products.find((p) => p.barcode === '6221002');
+  assert.ok(tea.sku, 'CSV imports without a code still receive one');
   assert.ok(app.data.settings.categories.includes('بقالة'));
 });
 

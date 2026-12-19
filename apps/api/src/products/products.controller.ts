@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
@@ -31,13 +31,19 @@ export class ProductsController {
   @RequirePermissions('products.manage')
   async create(@Req() req: any, @Body() dto: CreateProductDto) {
     const id = randomUUID();
+    const sku = dto.sku.trim().toUpperCase();
     const client = await this.pool.connect();
     try {
       await client.query('begin');
+      const duplicate = await client.query(
+        'select 1 from products where tenant_id=$1 and lower(sku)=lower($2) limit 1',
+        [req.auth.tenantId, sku],
+      );
+      if (duplicate.rowCount) throw new ConflictException('كود الصنف مستخدم بالفعل في الشركة.');
       const product = await client.query(
         `insert into products(id,tenant_id,sku,barcode,name,unit,price,cost,stock,active,eta_item_code,eta_item_code_type,tax_category_code,updated_at)
          values($1,$2,$3,$4,$5,$6,$7,$8,0,true,$9,$10,$11,now()) returning id,sku,barcode,name,unit,price,cost,active,eta_item_code,eta_item_code_type,tax_category_code`,
-        [id, req.auth.tenantId, dto.sku.trim(), dto.barcode?.trim() || null, dto.name.trim(), dto.unit?.trim() || 'قطعة', dto.price, dto.cost, dto.etaItemCode?.trim() || null, dto.etaItemCodeType ?? null, dto.taxCategoryCode?.trim() || null],
+        [id, req.auth.tenantId, sku, dto.barcode?.trim() || null, dto.name.trim(), dto.unit?.trim() || 'قطعة', dto.price, dto.cost, dto.etaItemCode?.trim() || null, dto.etaItemCodeType ?? null, dto.taxCategoryCode?.trim() || null],
       );
       await client.query(
         `insert into branch_product_stock(tenant_id,branch_id,product_id,stock,avg_cost,initialized)
@@ -47,11 +53,15 @@ export class ProductsController {
       await client.query(
         `insert into audit_log(tenant_id,branch_id,user_id,action,entity_type,entity_id,details)
          values($1,$2,$3,'product.created','product',$4,$5)`,
-        [req.auth.tenantId, req.auth.branchId, req.auth.userId, id, JSON.stringify({ sku: dto.sku, name: dto.name })],
+        [req.auth.tenantId, req.auth.branchId, req.auth.userId, id, JSON.stringify({ sku, name: dto.name })],
       );
       await client.query('commit');
       return { ...product.rows[0], stock: 0, stock_initialized: false, message: 'أُضيف الصنف إلى الفروع. يجب ضبط رصيد أول المدة لكل فرع قبل البيع أو الشراء.' };
-    } catch (error) { await client.query('rollback'); throw error; } finally { client.release(); }
+    } catch (error) {
+      await client.query('rollback');
+      if ((error as { code?: string }).code === '23505') throw new ConflictException('كود الصنف مستخدم بالفعل في الشركة.');
+      throw error;
+    } finally { client.release(); }
   }
 
   @Patch(':id')
