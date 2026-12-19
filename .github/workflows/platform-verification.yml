@@ -121,7 +121,7 @@ jobs:
           if-no-files-found: error
 
   flutter-release-signed:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != ''
     runs-on: ubuntu-latest
     defaults:
       run:
