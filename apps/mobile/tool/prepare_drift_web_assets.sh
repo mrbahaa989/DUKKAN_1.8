@@ -11,32 +11,39 @@ if ! command -v gh >/dev/null 2>&1; then
   exit 1
 fi
 
-DRIFT_VERSION="$(awk '
-  /^  drift:$/ { in_drift=1; next }
-  in_drift && /^    version: / { gsub(/"/, "", $2); print $2; exit }
-  in_drift && /^  [^ ]/ { in_drift=0 }
-' pubspec.lock)"
-if [ -z "$DRIFT_VERSION" ]; then
-  echo "Could not resolve the Drift version from pubspec.lock." >&2
+locked_version() {
+  awk -v package="$1" '
+    $0 == "  " package ":" { in_package=1; next }
+    in_package && /^    version: / { gsub(/"/, "", $2); print $2; exit }
+    in_package && /^  [^ ]/ { in_package=0 }
+  ' pubspec.lock
+}
+
+DRIFT_VERSION="$(locked_version drift)"
+SQLITE3_VERSION="$(locked_version sqlite3)"
+if [ -z "$DRIFT_VERSION" ] || [ -z "$SQLITE3_VERSION" ]; then
+  echo "Could not resolve Drift and sqlite3 versions from pubspec.lock." >&2
   exit 1
 fi
 
-TAG="drift-$DRIFT_VERSION"
-ASSETS="$(gh release view "$TAG" --repo simolus3/drift --json assets --jq '.assets[].name')"
-WORKER_ASSET="$(printf '%s\n' "$ASSETS" | grep -E '^drift_worker(\.dart)?\.js$' | head -n 1 || true)"
-if [ -z "$WORKER_ASSET" ] || ! printf '%s\n' "$ASSETS" | grep -qx 'sqlite3.wasm'; then
-  echo "The matching Drift release $TAG does not expose the expected web assets." >&2
+DRIFT_TAG="drift-$DRIFT_VERSION"
+SQLITE3_TAG="sqlite3-$SQLITE3_VERSION"
+DRIFT_ASSETS="$(gh release view "$DRIFT_TAG" --repo simolus3/drift --json assets --jq '.assets[].name')"
+SQLITE3_ASSETS="$(gh release view "$SQLITE3_TAG" --repo simolus3/sqlite3.dart --json assets --jq '.assets[].name')"
+if ! printf '%s\n' "$DRIFT_ASSETS" | grep -qx 'drift_worker.js'; then
+  echo "The Drift release $DRIFT_TAG does not expose drift_worker.js." >&2
+  exit 1
+fi
+if ! printf '%s\n' "$SQLITE3_ASSETS" | grep -qx 'sqlite3.wasm'; then
+  echo "The sqlite3.dart release $SQLITE3_TAG does not expose sqlite3.wasm." >&2
   exit 1
 fi
 
 mkdir -p web
-gh release download "$TAG" --repo simolus3/drift \
-  --pattern sqlite3.wasm --pattern "$WORKER_ASSET" --dir web
-if [ "$WORKER_ASSET" != 'drift_worker.js' ]; then
-  cp "web/$WORKER_ASSET" web/drift_worker.js
-fi
+gh release download "$DRIFT_TAG" --repo simolus3/drift --pattern drift_worker.js --dir web
+gh release download "$SQLITE3_TAG" --repo simolus3/sqlite3.dart --pattern sqlite3.wasm --dir web
 [ -s web/sqlite3.wasm ] && [ -s web/drift_worker.js ] || {
   echo "The matching Drift web assets were not downloaded." >&2
   exit 1
 }
-echo "Prepared Drift web assets for drift $DRIFT_VERSION."
+echo "Prepared Drift $DRIFT_VERSION and sqlite3 $SQLITE3_VERSION web assets."

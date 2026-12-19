@@ -8,7 +8,7 @@ Arabic RTL Flutter client for Android and Web. It contains a login flow, local D
 flutter pub get
 # Generate lib/data/local_db.g.dart (generated file is intentionally git-ignored)
 dart run build_runner build --delete-conflicting-outputs
-# Download the official worker and SQLite WASM assets matching the resolved Drift version.
+# Download the official Drift worker and SQLite WASM assets matching the resolved package versions.
 # Requires GitHub CLI (`gh`) and GH_TOKEN when rate limits apply.
 sh tool/prepare_drift_web_assets.sh
 flutter analyze
