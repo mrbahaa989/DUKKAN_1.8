@@ -19,7 +19,7 @@ export class ProductsController {
     if (!branch) throw new BadRequestException('حدد الفرع لعرض رصيده من الأصناف.');
     if (req.auth.branchId && branch !== req.auth.branchId) throw new BadRequestException('لا يمكنك عرض مخزون فرع آخر.');
     const result = await this.pool.query(
-      `select p.id,p.sku,p.barcode,p.name,p.unit,p.price,b.avg_cost as cost,b.stock,b.initialized as stock_initialized,p.active,p.eta_item_code,p.eta_item_code_type,p.tax_category_code,p.updated_at
+      `      select p.id,p.sku,p.barcode,p.name,p.unit,p.price,p.min_stock,b.avg_cost as cost,b.stock,b.initialized as stock_initialized,p.active,p.eta_item_code,p.eta_item_code_type,p.tax_category_code,p.updated_at
        from products p left join branch_product_stock b on b.product_id=p.id and b.tenant_id=p.tenant_id and b.branch_id=$2
        where p.tenant_id=$1 and ($3::text is null or p.name ilike '%'||$3||'%' or p.sku ilike '%'||$3||'%' or coalesce(p.barcode,'') ilike '%'||$3||'%')
        order by p.name limit 1000`, [req.auth.tenantId, branch, query?.trim() || null],
@@ -41,9 +41,9 @@ export class ProductsController {
       );
       if (duplicate.rowCount) throw new ConflictException('كود الصنف مستخدم بالفعل في الشركة.');
       const product = await client.query(
-        `insert into products(id,tenant_id,sku,barcode,name,unit,price,cost,stock,active,eta_item_code,eta_item_code_type,tax_category_code,updated_at)
-         values($1,$2,$3,$4,$5,$6,$7,$8,0,true,$9,$10,$11,now()) returning id,sku,barcode,name,unit,price,cost,active,eta_item_code,eta_item_code_type,tax_category_code`,
-        [id, req.auth.tenantId, sku, dto.barcode?.trim() || null, dto.name.trim(), dto.unit?.trim() || 'قطعة', dto.price, dto.cost, dto.etaItemCode?.trim() || null, dto.etaItemCodeType ?? null, dto.taxCategoryCode?.trim() || null],
+        `insert into products(id,tenant_id,sku,barcode,name,unit,price,cost,min_stock,stock,active,eta_item_code,eta_item_code_type,tax_category_code,updated_at)
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,0,true,$10,$11,$12,now()) returning id,sku,barcode,name,unit,price,cost,min_stock,active,eta_item_code,eta_item_code_type,tax_category_code`,
+        [id, req.auth.tenantId, sku, dto.barcode?.trim() || null, dto.name.trim(), dto.unit?.trim() || 'قطعة', dto.price, dto.cost, dto.minStock ?? 0, dto.etaItemCode?.trim() || null, dto.etaItemCodeType ?? null, dto.taxCategoryCode?.trim() || null],
       );
       await client.query(
         `insert into branch_product_stock(tenant_id,branch_id,product_id,stock,avg_cost,initialized)
@@ -72,7 +72,7 @@ export class ProductsController {
     if (!keys.length) throw new BadRequestException('لا توجد بيانات لتحديث الصنف.');
     const sets: string[] = [];
     const values: any[] = [id, req.auth.tenantId];
-    const map: Record<string,string> = { name:'name', barcode:'barcode', unit:'unit', price:'price', active:'active', etaItemCode:'eta_item_code', etaItemCodeType:'eta_item_code_type', taxCategoryCode:'tax_category_code' };
+    const map: Record<string,string> = { name:'name', barcode:'barcode', unit:'unit', price:'price', active:'active', minStock:'min_stock', etaItemCode:'eta_item_code', etaItemCodeType:'eta_item_code_type', taxCategoryCode:'tax_category_code' };
     for (const key of keys) {
       if (!map[key]) continue;
       values.push(key === 'barcode' ? ((dto as any)[key]?.trim() || null) : (typeof (dto as any)[key] === 'string' ? (dto as any)[key].trim() : (dto as any)[key]));
@@ -83,7 +83,7 @@ export class ProductsController {
     const client = await this.pool.connect();
     try {
       await client.query('begin');
-      const result = await client.query(`update products set ${sets.join(',')} where id=$1 and tenant_id=$2 returning id,sku,barcode,name,unit,price,cost,active,eta_item_code,eta_item_code_type,tax_category_code`, values);
+      const result = await client.query(`update products set ${sets.join(',')} where id=$1 and tenant_id=$2 returning id,sku,barcode,name,unit,price,cost,min_stock,active,eta_item_code,eta_item_code_type,tax_category_code`, values);
       if (!result.rowCount) throw new BadRequestException('الصنف غير موجود في الشركة.');
       await client.query(
         `insert into audit_log(tenant_id,branch_id,user_id,action,entity_type,entity_id,details)

@@ -12,6 +12,21 @@ class SyncService {
 
   Options get _options => Options(headers: {'Authorization': 'Bearer $deviceToken'});
 
+  Future<T> _retry<T>(Future<T> Function() operation, {int attempts=4}) async {
+    DioException? lastError;
+    for (var attempt=0; attempt<attempts; attempt++) {
+      try { return await operation(); }
+      on DioException catch (error) {
+        lastError=error;
+        final status=error.response?.statusCode ?? 0;
+        final transient=status==408 || status==429 || status>=500 || error.type==DioExceptionType.connectionTimeout || error.type==DioExceptionType.receiveTimeout || error.type==DioExceptionType.sendTimeout || error.type==DioExceptionType.connectionError;
+        if (!transient || attempt==attempts-1) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 400 * (1 << attempt)));
+      }
+    }
+    throw lastError ?? StateError('مزامنة الشبكة فشلت دون خطأ محدد.');
+  }
+
   Future<Map<String, dynamic>> synchronize() async {
     final connectivity = await Connectivity().checkConnectivity();
     if (connectivity.contains(ConnectivityResult.none)) return {'online': false, 'sent': 0, 'message': 'سيتم الاحتفاظ بالعمليات على الجهاز حتى عودة الإنترنت'};
@@ -27,7 +42,7 @@ class SyncService {
     for (var i = 0; i < pending.length; i += 100) {
       final batch = pending.skip(i).take(100).toList();
       try {
-        final response = await dio.post('$baseUrl/api/v1/sync/push', options: _options, data: {'deviceId': deviceId, 'events': batch.map((e) => {'eventId': e.eventId, 'deviceId': e.deviceId, 'sequence': e.sequence, 'actorGrant': e.actorGrant, 'type': e.eventType, 'entityId': e.entityId, 'payload': jsonDecode(e.payloadJson), 'occurredAt': e.occurredAt.toUtc().toIso8601String()}).toList()});
+        final response = await _retry(() => dio.post('$baseUrl/api/v1/sync/push', options: _options, data: {'deviceId': deviceId, 'events': batch.map((e) => {'eventId': e.eventId, 'deviceId': e.deviceId, 'sequence': e.sequence, 'actorGrant': e.actorGrant, 'type': e.eventType, 'entityId': e.entityId, 'payload': jsonDecode(e.payloadJson), 'occurredAt': e.occurredAt.toUtc().toIso8601String()}).toList()}));
         final data = response.data as Map<String, dynamic>;
         final accepted = (data['accepted'] as List).cast<String>().toSet();
         final duplicates = (data['duplicates'] as List).cast<String>().toSet();
@@ -65,7 +80,7 @@ class SyncService {
     final meta = await (db.select(db.syncMetadata)..where((t) => t.key.equals('catalog_updated_at'))).getSingleOrNull();
     var after = meta?.value ?? '';
     for (var page = 0; page < 10; page++) {
-      final response = await dio.get('$baseUrl/api/v1/sync/catalog', queryParameters: {'deviceId': deviceId, if (after.isNotEmpty) 'after': after}, options: _options);
+      final response = await _retry(() => dio.get('$baseUrl/api/v1/sync/catalog', queryParameters: {'deviceId': deviceId, if (after.isNotEmpty) 'after': after}, options: _options));
       final data = response.data as Map<String, dynamic>;
       final products = (data['products'] as List).cast<Map<String, dynamic>>();
       await db.transaction(() async {
@@ -88,7 +103,7 @@ class SyncService {
     var cursor = int.tryParse(meta?.value ?? '0') ?? 0;
     var received = 0;
     for (var page = 0; page < 10; page++) {
-      final response = await dio.get('$baseUrl/api/v1/sync/pull', queryParameters: {'deviceId': deviceId, 'after': cursor}, options: _options);
+      final response = await _retry(() => dio.get('$baseUrl/api/v1/sync/pull', queryParameters: {'deviceId': deviceId, 'after': cursor}, options: _options));
       final data = response.data as Map<String, dynamic>;
       final events = (data['events'] as List).cast<Map<String, dynamic>>();
       if (events.isEmpty) break;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show OrderingTerm;
@@ -8,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import 'auth/auth_service.dart';
 import 'data/local_db.dart';
 import 'sync/sync_service.dart';
+import 'scale/scale_reader.dart';
 import 'domain/document_totals.dart';
 
 const _brand = Color(0xff176b55);
@@ -167,8 +169,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver{
 class PosScreen extends StatefulWidget {const PosScreen({super.key,required this.db,required this.auth,required this.onSync});final DukkanDatabase db;final DukkanAuthService auth;final Future<void> Function() onSync;@override State<PosScreen> createState()=>_PosScreenState();}
 class _PosScreenState extends State<PosScreen>{
   final Map<String,double> _cart={};final _search=TextEditingController();final _discount=TextEditingController(text:'0');final _paid=TextEditingController();final _customer=TextEditingController();String _payment='cash';bool _saving=false;double _taxRate=0;
+  final _scaleHost=TextEditingController(text:'192.168.1.100');final _scalePort=TextEditingController(text:'4001');
+  double? _scaleWeightKg;bool _scaleStable=false;bool _readingScale=false;
   @override void initState(){super.initState();widget.auth.configuredTaxRate().then((v){if(mounted)setState(()=>_taxRate=v);});}
-  @override void dispose(){_search.dispose();_discount.dispose();_paid.dispose();_customer.dispose();super.dispose();}
+  @override void dispose(){_search.dispose();_discount.dispose();_paid.dispose();_customer.dispose();_scaleHost.dispose();_scalePort.dispose();super.dispose();}
   double _subtotal(List<LocalProduct> products)=>_cart.entries.fold(0,(sum,e){final p=products.firstWhere((p)=>p.id==e.key);return sum+p.price*e.value;});
   Future<void> _checkout(List<LocalProduct> products) async {
     if(_cart.isEmpty){_message('أضف صنفًا واحدًا على الأقل.');return;}
@@ -188,6 +192,21 @@ class _PosScreenState extends State<PosScreen>{
     }catch(e){_message(e.toString().replaceFirst('Bad state: ',''));}finally{if(mounted)setState(()=>_saving=false);}
   }
   void _message(String s)=>ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s)));
+  Future<void> _configureScale() async {
+    final host=_scaleHost.text.trim();
+    final port=int.tryParse(_scalePort.text.trim())??0;
+    if(host.isEmpty||port<1||port>65535){_message('أدخل عنوان و منفذ الميزان الصحيحين.');return;}
+    setState(()=>_readingScale=true);
+    try{
+      final reading=await ScaleReader.readTcp(host:host,port:port);
+      if(!mounted)return;
+      setState(()=>{_scaleWeightKg=reading.weightKg,_scaleStable=reading.stable});
+      _message(reading.stable?'وزن مستقر: ${reading.weightKg.toStringAsFixed(3)} كجم':'تم قراءة الوزن لكنه غير مستقر.');
+    }on SocketException catch(e){if(mounted)_message('تعذر الاتصال بالميزان: ${e.message}');}
+    on TimeoutException catch(_){if(mounted)_message('انتهت مهلة قراءة الميزان.');}
+    catch(e){if(mounted)_message('تعذر قراءة الميزان: ${e.toString()}');}
+    finally{if(mounted)setState(()=>_readingScale=false);}
+  }
   @override
   Widget build(BuildContext context) =>
       StreamBuilder<List<LocalProduct>>(
@@ -237,6 +256,32 @@ class _PosScreenState extends State<PosScreen>{
                             ),
                           ),
                         ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal:12),
+                          child: Wrap(
+                            spacing:8,
+                            children:[
+                              FilledButton.tonalIcon(
+                                onPressed:_readingScale?null:_configureScale,
+                                icon:_readingScale?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.scale),
+                                label:Text(_scaleWeightKg==null?'قراءة الميزان':_scaleStable?'وزن مستقر ${_scaleWeightKg!.toStringAsFixed(3)} كجم':'وزن غير مستقر ${_scaleWeightKg!.toStringAsFixed(3)} كجم'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed:()=>showDialog<void>(context:context,builder:(context)=>AlertDialog(
+                                  title:const Text('إعداد الميزان'),
+                                  content:Column(mainAxisSize:MainAxisSize.min,children:[
+                                    TextField(controller:_scaleHost,decoration:const InputDecoration(labelText:'عنوان IP')),
+                                    const SizedBox(height:8),
+                                    TextField(controller:_scalePort,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'المِنفذ')),
+                                  ]),
+                                  actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('إلغاء')),FilledButton(onPressed:(){Navigator.pop(context);_configureScale();},child:const Text('حفظ وقراءة'))],
+                                )),
+                                icon:const Icon(Icons.tune),
+                                label:const Text('إعداد'),
+                              ),
+                            ],
+                          ),
+                        ),
                         Expanded(
                           child: filtered.isEmpty
                               ? const Center(
@@ -259,8 +304,18 @@ class _PosScreenState extends State<PosScreen>{
                                     return Card(
                                       child: InkWell(
                                         onTap: () => setState(() {
-                                          _cart[product.id] =
-                                              (_cart[product.id] ?? 0) + 1;
+                                          final weighedUnit = product.unit.trim().toLowerCase();
+                                          final useScale = weighedUnit == 'kg' || weighedUnit == 'كيلو' || weighedUnit == 'جرام' || weighedUnit == 'g';
+                                          if (useScale) {
+                                            if (_scaleWeightKg == null || !_scaleStable) {
+                                              _message('اقرأ وزنًا مستقرًا من الميزان قبل إضافة صنف موزون.');
+                                              return;
+                                            }
+                                            final quantity = (weighedUnit == 'جرام' || weighedUnit == 'g') ? _scaleWeightKg! * 1000 : _scaleWeightKg!;
+                                            _cart[product.id] = quantity;
+                                          } else {
+                                            _cart[product.id] = (_cart[product.id] ?? 0) + 1;
+                                          }
                                         }),
                                         child: Padding(
                                           padding: const EdgeInsets.all(10),
@@ -782,8 +837,8 @@ class _PartyPaymentScreenState extends State<PartyPaymentScreen>{String _type='c
 
 class ReportsScreen extends StatefulWidget{const ReportsScreen({super.key,required this.auth});final DukkanAuthService auth;@override State<ReportsScreen> createState()=>_ReportsScreenState();}
 class _ReportsScreenState extends State<ReportsScreen>{String _kind='trial-balance';bool _loading=false;dynamic _data;String? _error;
-  Future<void> _load() async{setState(()=>_loading=true);try{final route=switch(_kind){'trial-balance'=>'reports/trial-balance','daily-sales'=>'reports/daily-sales','parties'=>'parties/summary','eta'=>'integrations/eta/documents','audit'=>'reports/audit',_=>'reports/trial-balance'};final r=await widget.auth.apiGet(route);setState(()=>_data=r.data); }catch(e){setState(()=>_error=e.toString());}finally{if(mounted)setState(()=>_loading=false);}}
-  @override Widget build(BuildContext context)=>Column(children:[Padding(padding:const EdgeInsets.all(12),child:DropdownButtonFormField<String>(value:_kind,decoration:const InputDecoration(labelText:'التقرير'),items:const [DropdownMenuItem(value:'trial-balance',child:Text('ميزان المراجعة')),DropdownMenuItem(value:'daily-sales',child:Text('ملخص المبيعات')),DropdownMenuItem(value:'parties',child:Text('أرصدة العملاء والموردين')),DropdownMenuItem(value:'eta',child:Text('حالة مستندات ETA')),DropdownMenuItem(value:'audit',child:Text('سجل المراجعة'))],onChanged:(v)=>setState(()=>_kind=v??'trial-balance'))),FilledButton.icon(onPressed:_loading?null:_load,icon:const Icon(Icons.refresh),label:const Text('عرض التقرير')),if(_loading)const LinearProgressIndicator(),if(_error!=null)Padding(padding:const EdgeInsets.all(12),child:Text(_error!,style:const TextStyle(color:Colors.red))),Expanded(child:_render())]);
+  Future<void> _load() async{setState(()=>_loading=true);try{final route=switch(_kind){'trial-balance'=>'reports/trial-balance','reconciliation'=>'reports/reconciliation','daily-sales'=>'reports/daily-sales','low-stock'=>'reports/low-stock','parties'=>'parties/summary','eta'=>'integrations/eta/documents','audit'=>'reports/audit',_=>'reports/trial-balance'};final r=await widget.auth.apiGet(route);setState(()=>_data=r.data); }catch(e){setState(()=>_error=e.toString());}finally{if(mounted)setState(()=>_loading=false);}}
+  @override Widget build(BuildContext context)=>Column(children:[Padding(padding:const EdgeInsets.all(12),child:DropdownButtonFormField<String>(value:_kind,decoration:const InputDecoration(labelText:'التقرير'),items:const [DropdownMenuItem(value:'trial-balance',child:Text('ميزان المراجعة')),DropdownMenuItem(value:'reconciliation',child:Text('مصالحة المحاسبة والمخزون')),DropdownMenuItem(value:'daily-sales',child:Text('ملخص المبيعات')),DropdownMenuItem(value:'low-stock',child:Text('تنبيهات المخزون')),DropdownMenuItem(value:'parties',child:Text('أرصدة العملاء والموردين')),DropdownMenuItem(value:'eta',child:Text('حالة مستندات ETA')),DropdownMenuItem(value:'audit',child:Text('سجل المراجعة'))],onChanged:(v)=>setState(()=>_kind=v??'trial-balance'))),FilledButton.icon(onPressed:_loading?null:_load,icon:const Icon(Icons.refresh),label:const Text('عرض التقرير')),if(_loading)const LinearProgressIndicator(),if(_error!=null)Padding(padding:const EdgeInsets.all(12),child:Text(_error!,style:const TextStyle(color:Colors.red))),Expanded(child:_render())]);
   Widget _render(){final d=_data;if(d==null)return const Center(child:Text('اختر التقرير واضغط عرض التقرير.'));if(d is Map){final rows=d['rows']??d['entries'];if(rows is List)return ListView(children:[...rows.map((r)=>_dataTile(Map<String,dynamic>.from(r as Map))) ]);return ListView(children:d.entries.map((e)=>ListTile(title:Text(e.key.toString()),subtitle:Text(e.value.toString()))).toList());}if(d is List)return ListView(children:d.map((r)=>_dataTile(Map<String,dynamic>.from(r as Map))).toList());return Center(child:Text(d.toString()));}
   Widget _dataTile(Map<String,dynamic> row)=>Card(child:ListTile(title:Text(row['name']?.toString()??row['description']?.toString()??row['document_id']?.toString()??row['code']?.toString()??row['action']?.toString()??'بيان'),subtitle:Text(row.entries.where((e)=>!['name','description'].contains(e.key)).map((e)=>'${e.key}: ${e.value}').join(' • '))));
 }

@@ -10,6 +10,62 @@ import { RequirePermissions } from '../auth/permissions';
 export class ReportsController {
   constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
 
+  @Get('reconciliation')
+  @RequirePermissions('accounting.view')
+  async reconciliation(@Req() req:any) {
+    const journal = await this.pool.query(
+      `select coalesce(sum(jl.debit),0)::numeric(14,2) as debit,
+              coalesce(sum(jl.credit),0)::numeric(14,2) as credit
+       from journal_lines jl join journal_entries je on je.id=jl.entry_id
+       where je.tenant_id=$1 and ($2::uuid is null or je.branch_id=$2)`,
+      [req.auth.tenantId,req.auth.branchId],
+    );
+    const stock = await this.pool.query(
+      `select coalesce(sum(b.stock*b.avg_cost),0)::numeric(14,2) as stock_value,
+              count(*) filter(where b.initialized=false)::int as uninitialized_lines,
+              count(*)::int as stock_lines
+       from branch_product_stock b
+       where b.tenant_id=$1 and ($2::uuid is null or b.branch_id=$2)`,
+      [req.auth.tenantId,req.auth.branchId],
+    );
+    const inventoryAccount = await this.pool.query(
+      `select coalesce(sum(jl.debit-jl.credit),0)::numeric(14,2) as balance
+       from journal_lines jl join journal_entries je on je.id=jl.entry_id
+       where je.tenant_id=$1 and jl.account_code='1200' and ($2::uuid is null or je.branch_id=$2)`,
+      [req.auth.tenantId,req.auth.branchId],
+    );
+    const debit=Number(journal.rows[0].debit);
+    const credit=Number(journal.rows[0].credit);
+    const stockValue=Number(stock.rows[0].stock_value);
+    const inventoryBalance=Number(inventoryAccount.rows[0].balance);
+    return {
+      journalBalanced:Math.abs(debit-credit)<0.01,
+      journalDebit:debit,
+      journalCredit:credit,
+      stockValue,
+      inventoryAccountBalance:inventoryBalance,
+      inventoryBalanced:Math.abs(stockValue-inventoryBalance)<0.01,
+      uninitializedStockLines:Number(stock.rows[0].uninitialized_lines),
+      stockLines:Number(stock.rows[0].stock_lines),
+      checkedAt:new Date().toISOString(),
+    };
+  }
+
+  @Get('low-stock')
+  @RequirePermissions('inventory.manage')
+  async lowStock(@Req() req:any) {
+    const result=await this.pool.query(
+      `select p.id,p.sku,p.name,p.unit,p.price,b.stock,b.avg_cost,
+              coalesce(p.min_stock,0)::numeric(14,3) as reorder_level
+       from products p join branch_product_stock b on b.product_id=p.id and b.tenant_id=p.tenant_id
+       where p.tenant_id=$1 and p.active=true and ($2::uuid is null or b.branch_id=$2)
+         and b.initialized=true and b.stock<=coalesce(p.min_stock,0)
+       order by (b.stock-coalesce(p.min_stock,0)) asc,p.name limit 1000`,
+      [req.auth.tenantId,req.auth.branchId],
+    );
+    return {count:result.rowCount,items:result.rows};
+  }
+
   @Get('trial-balance')
   @RequirePermissions('accounting.view')
   async trialBalance(@Req() req:any, @Query('from') from?:string, @Query('to') to?:string) {
