@@ -200,7 +200,10 @@ class _PosScreenState extends State<PosScreen>{
     try{
       final reading=await ScaleReader.readTcp(host:host,port:port);
       if(!mounted)return;
-      setState(()=>{_scaleWeightKg=reading.weightKg,_scaleStable=reading.stable});
+      setState(() {
+        _scaleWeightKg=reading.weightKg;
+        _scaleStable=reading.stable;
+      });
       _message(reading.stable?'وزن مستقر: ${reading.weightKg.toStringAsFixed(3)} كجم':'تم قراءة الوزن لكنه غير مستقر.');
     }on SocketException catch(e){if(mounted)_message('تعذر الاتصال بالميزان: ${e.message}');}
     on TimeoutException catch(_){if(mounted)_message('انتهت مهلة قراءة الميزان.');}
