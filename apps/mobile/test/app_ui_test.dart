@@ -6,7 +6,7 @@ void main() {
   test('Dukkan Ui provides RTL-friendly theme and touch-friendly inputs', () {
     final theme = DukkanUi.theme();
     expect(theme.useMaterial3, isTrue);
-    expect(theme.inputDecorationTheme.border?.borderRadius, isNotNull);
+    expect(theme.inputDecorationTheme.enabledBorder, isNotNull);
     expect(theme.navigationBarTheme.height, 70);
   });
 

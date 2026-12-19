@@ -56,38 +56,109 @@ class _LoginScreenState extends State<LoginScreen>{
   @override void dispose(){_base.dispose();_tenant.dispose();_username.dispose();_password.dispose();super.dispose();}
   String? _required(String? v)=>v==null||v.trim().isEmpty?'هذا الحقل مطلوب.':null;
   Future<void> _login() async {if(!_form.currentState!.validate())return;setState(()=>_loading=true);try{final user=await widget.auth.login(baseUrl:_base.text,tenantId:_tenant.text,username:_username.text,password:_password.text);widget.onSignedIn(user['displayName']?.toString()??_username.text.trim());}on DioException catch(e){final data=e.response?.data;setState(()=>_error=data is Map?data['message']?.toString()??'تعذر الاتصال بالخادم.':'تعذر الاتصال بالخادم. تحقق من العنوان والإنترنت.');}catch(e){setState(()=>_error=e.toString().replaceFirst('Bad state: ',''));}finally{if(mounted)setState(()=>_loading=false);}}
-  @override Widget build(BuildContext context)=>Scaffold(
-    body:DecoratedBox(
-      decoration:const BoxDecoration(
-        gradient:LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,colors:[Color(0xffedf7f4),Color(0xfff7faf9)]),
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xffedf7f4), Color(0xfff7faf9)],
+          ),
+        ),
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
+                  child: Form(
+                    key: _form,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Container(
+                          width: 72,
+                          height: 72,
+                          decoration: const BoxDecoration(color: Color(0xffdff3f0), shape: BoxShape.circle),
+                          child: const Icon(Icons.storefront, size: 38, color: _brand),
+                        ),
+                        const SizedBox(height: 14),
+                        const Text('دكان ERP', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900), textAlign: TextAlign.center),
+                        const SizedBox(height: 4),
+                        const Text('نظام إدارة المحل والمخازن والمبيعات', textAlign: TextAlign.center),
+                        const SizedBox(height: 24),
+                        TextFormField(
+                          controller: _base,
+                          decoration: const InputDecoration(labelText: 'عنوان الخادم', hintText: 'https://erp.example.com', prefixIcon: Icon(Icons.link)),
+                          validator: _required,
+                          keyboardType: TextInputType.url,
+                          textInputAction: TextInputAction.next,
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _tenant,
+                          decoration: const InputDecoration(labelText: 'معرّف الشركة', prefixIcon: Icon(Icons.business)),
+                          validator: _required,
+                          textInputAction: TextInputAction.next,
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _username,
+                          decoration: const InputDecoration(labelText: 'اسم المستخدم', prefixIcon: Icon(Icons.person)),
+                          validator: _required,
+                          textInputAction: TextInputAction.next,
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _password,
+                          obscureText: _hide,
+                          decoration: InputDecoration(
+                            labelText: 'كلمة المرور',
+                            prefixIcon: const Icon(Icons.lock),
+                            suffixIcon: IconButton(
+                              onPressed: () => setState(() => _hide = !_hide),
+                              tooltip: _hide ? 'إظهار كلمة المرور' : 'إخفاء كلمة المرور',
+                              icon: Icon(_hide ? Icons.visibility : Icons.visibility_off),
+                            ),
+                          ),
+                          validator: _required,
+                          onFieldSubmitted: (_) => _login(),
+                        ),
+                        if (_error != null) ...[
+                          const SizedBox(height: 12),
+                          DukkanStatusBanner(message: _error!, icon: Icons.error_outline, kind: DukkanStatusKind.error),
+                        ],
+                        const SizedBox(height: 20),
+                        SizedBox(
+                          height: 52,
+                          child: FilledButton(
+                            onPressed: _loading ? null : _login,
+                            child: _loading
+                                ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                : const Text('تسجيل الدخول'),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'بعد الدخول سجّل هذا الجهاز في الفرع. يمكن حفظ المبيعات والمشتريات على الجهاز ثم مزامنتها عند عودة الإنترنت.',
+                          style: TextStyle(color: Colors.grey, fontSize: 12),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
-      child:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(20),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:460),child:Card(
-        child:Padding(padding:const EdgeInsets.fromLTRB(24,28,24,24),child:Form(key:_form,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-          Container(width:72,height:72,decoration:const BoxDecoration(color:Color(0xffdff3f0),shape:BoxShape.circle),child:const Icon(Icons.storefront,size:38,color:_brand)),
-          const SizedBox(height:14),
-          const Text('دكان ERP',style:TextStyle(fontSize:30,fontWeight:FontWeight.w900),textAlign:TextAlign.center),
-          const SizedBox(height:4),
-          const Text('نظام إدارة المحل والمخازن والمبيعات',textAlign:TextAlign.center),
-          const SizedBox(height:24),
-          TextFormField(controller:_base,decoration:const InputDecoration(labelText:'عنوان الخادم',hintText:'https://erp.example.com',prefixIcon:Icon(Icons.link)),validator:_required,keyboardType:TextInputType.url,textInputAction:TextInputAction.next),
-          const SizedBox(height:12),
-          TextFormField(controller:_tenant,decoration:const InputDecoration(labelText:'معرّف الشركة',prefixIcon:Icon(Icons.business)),validator:_required,textInputAction:TextInputAction.next),
-          const SizedBox(height:12),
-          TextFormField(controller:_username,decoration:const InputDecoration(labelText:'اسم المستخدم',prefixIcon:Icon(Icons.person)),validator:_required,textInputAction:TextInputAction.next),
-          const SizedBox(height:12),
-          TextFormField(controller:_password,obscureText:_hide,decoration:InputDecoration(labelText:'كلمة المرور',prefixIcon:const Icon(Icons.lock),suffixIcon:IconButton(onPressed:()=>setState(()=>_hide=!_hide),tooltip:_hide?'إظهار كلمة المرور':'إخفاء كلمة المرور',icon:Icon(_hide?Icons.visibility:Icons.visibility_off))),validator:_required,onFieldSubmitted:(_)=>_login()),
-          if(_error!=null)...[
-            const SizedBox(height:12),
-            DukkanStatusBanner(message:_error!,icon:Icons.error_outline,kind:DukkanStatusKind.error),
-          ],
-          const SizedBox(height:20),
-          SizedBox(height:52,child:FilledButton(onPressed:_loading?null:_login,child:_loading?const SizedBox(height:22,width:22,child:CircularProgressIndicator(strokeWidth:2,color:Colors.white)):const Text('تسجيل الدخول'))),
-          const SizedBox(height:12),
-          const Text('بعد الدخول سجّل هذا الجهاز في الفرع. يمكن حفظ المبيعات والمشتريات على الجهاز ثم مزامنتها عند عودة الإنترنت.',style:TextStyle(color:Colors.grey,fontSize:12),textAlign:TextAlign.center),
-        ]))),
-      ))),
-    ),
-  );
+    );
+  }
 }
 
 class HomeScreen extends StatefulWidget {
